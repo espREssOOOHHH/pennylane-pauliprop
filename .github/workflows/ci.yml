@@ -51,7 +51,25 @@ jobs:
           cmake --version
           uv --version
       - name: Run lint, static analysis, native rebuild, and tests
-        run: ./scripts/check.sh
+        id: validation
+        shell: bash
+        run: |
+          set -o pipefail
+          ./scripts/check.sh 2>&1 | tee "$RUNNER_TEMP/validation.log"
+      - name: Annotate validation failure
+        if: failure() && steps.validation.outcome == 'failure'
+        shell: bash
+        run: |
+          python - <<'PYLOG'
+          import os
+          from pathlib import Path
+
+          log = Path(os.environ["RUNNER_TEMP"], "validation.log").read_text(errors="replace")
+          errors = [line for line in log.splitlines() if "error:" in line.lower()]
+          tail = "\n".join(errors[:20]) + "\n\n" + log[-12000:]
+          escaped = tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print("::error title=Validation log tail::" + escaped)
+          PYLOG
 
   sanitizers:
     name: Core ASan and UBSan (Linux)
@@ -68,4 +86,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes clang-18 clang-tools-18 cmake ninja-build catch2
       - name: Configure, build, and test with sanitizers
-        run: ./scripts/check-core.sh core-test-sanitized
+        id: validation
+        shell: bash
+        run: |
+          set -o pipefail
+          ./scripts/check-core.sh core-test-sanitized 2>&1 | tee "$RUNNER_TEMP/validation.log"
+      - name: Annotate sanitizer failure
+        if: failure() && steps.validation.outcome == 'failure'
+        shell: bash
+        run: |
+          python3 - <<'PYLOG'
+          import os
+          from pathlib import Path
+
+          log = Path(os.environ["RUNNER_TEMP"], "validation.log").read_text(errors="replace")
+          errors = [line for line in log.splitlines() if "error:" in line.lower()]
+          tail = "\n".join(errors[:20]) + "\n\n" + log[-12000:]
+          escaped = tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print("::error title=Sanitizer log tail::" + escaped)
+          PYLOG

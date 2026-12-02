@@ -6,7 +6,7 @@
 
 当前为阶段一「基础内核与工程基线」（M0–M2）。工作分支 `feature/20261202-dev-guidelines` 是用户批准的原 `feat-20261202-dev-guidelines` 重命名，沿用已有历史；新建的 `develop` 从 main 初始化。feature 的 PR 目标为 develop。分支改名与 develop 已通过 SSH 推送，旧远端 feature 名已移除；未合并 main/develop。
 
-永久分支 main/develop；独立新工作从 develop 创建 feature，release/hotfix 的来源、目标和回合规则见 AGENTS。main/develop 的 PR/CI/review 保护配置尚未核实，本任务未启用保护；当前环境有 SSH Git 与公开 API 只读访问，没有 GitHub API 登录，须由管理员在仓库 Settings 核实并配置。不得将该文档要求描述为已启用的保护。
+永久分支 main/develop；独立新工作从 develop 创建 feature，release/hotfix 的来源、目标和回合规则见 AGENTS。公开 GitHub branches API 已核实 main/develop 的 `protected=false`，本任务未启用保护。当前环境有 SSH Git 与公开 API 只读访问，没有 GitHub API 登录；须由管理员在仓库 Settings 配置 PR、必需 CI 检查和审查保护。不得将文档要求描述为已启用的保护。
 
 ## 里程碑与逐项验收
 
@@ -45,7 +45,7 @@ T01–T06 测试文件位于 cpp/tests。随机失败上下文包含固定 seed�
 | uv build --wheel | Release wheel 构建通过（本地，不作为 wheel 发布矩阵验收） |
 | clang-format 18.1.8 --dry-run --Werror（所有 C++） | 通过；本地 LLVM 23 格式与 CI 18 基线一致 |
 | git diff --check / uv lock --check | 通过 |
-| Linux x86_64 / macOS arm64 远端 CI | 尚未验证；工作流已增加双平台质量检查及独立 Linux sanitizer job |
+| Linux x86_64 / macOS arm64 远端 CI | [首轮 run 46808305064](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46808305064)：Linux ASan/UBSan 通过；两平台 quality 失败，正在排查。依赖安装/架构检查通过；增加有界诊断 annotation 以读取实际错误 |
 
 ## 上游参考与已知成本
 
