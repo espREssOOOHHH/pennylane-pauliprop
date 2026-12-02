@@ -1,0 +1,558 @@
+#include <pauliprop/propagation/propagator.hpp>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <limits>
+#include <numbers>
+#include <random>
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+using namespace pauliprop;
+using Word = PropagationWord;
+using Observable = std::vector<Term<Word>>;
+using Complex = std::complex<Scalar>;
+
+Term<Word> term(std::string_view word, Scalar coefficient) {
+    return {Word::from_string(word), coefficient};
+}
+
+Scalar coefficient_of(const std::vector<Term<Word>>& terms, std::string_view word) {
+    const auto found = std::find_if(terms.begin(), terms.end(), [word](const auto& candidate) {
+        return candidate.word.to_string() == word;
+    });
+    return found == terms.end() ? 0.0 : found->coeff;
+}
+
+Circuit fixture_circuit() {
+    return {
+        2,
+        BasisState::zero(2),
+        {
+            PauliRotationOperation{Word::from_string("XI"), 0.37},
+            PauliRotationOperation{Word::from_string("IY"), -0.41},
+            PauliRotationOperation{Word::from_string("ZI"), 0.23},
+            CliffordOperation{CliffordGate::CNOT, {0, 1}},
+        },
+    };
+}
+
+Observable fixture_observable() {
+    return {term("ZI", 1.0), term("IX", 0.5), term("ZZ", 0.25), term("XI", 0.4)};
+}
+
+void require_term(const PropagationResult& result, std::string_view word, Scalar value) {
+    REQUIRE(coefficient_of(result.terms, word) == Catch::Approx(value).margin(1e-12));
+}
+
+bool terms_differ(const std::vector<Term<Word>>& lhs, const std::vector<Term<Word>>& rhs) {
+    if (lhs.size() != rhs.size()) {
+        return true;
+    }
+    for (std::size_t index = 0; index < lhs.size(); ++index) {
+        if (lhs[index].word != rhs[index].word || lhs[index].coeff != rhs[index].coeff) {
+            return true;
+        }
+    }
+    return false;
+}
+
+Complex one_wire_element(CliffordGate gate, std::size_t output_bit, std::size_t input_bit) {
+    constexpr Scalar inverse_sqrt_two = 0.7071067811865475244;
+    switch (gate) {
+    case CliffordGate::X:
+        return output_bit != input_bit ? 1.0 : 0.0;
+    case CliffordGate::Y:
+        if (output_bit == input_bit) {
+            return 0.0;
+        }
+        return input_bit == 0 ? Complex{0.0, 1.0} : Complex{0.0, -1.0};
+    case CliffordGate::Z:
+        if (output_bit != input_bit) {
+            return 0.0;
+        }
+        return input_bit == 0 ? 1.0 : -1.0;
+    case CliffordGate::H:
+        return (output_bit == 1 && input_bit == 1 ? -1.0 : 1.0) * inverse_sqrt_two;
+    case CliffordGate::S:
+        if (output_bit != input_bit) {
+            return 0.0;
+        }
+        return input_bit == 0 ? Complex{1.0, 0.0} : Complex{0.0, 1.0};
+    case CliffordGate::SAdjoint:
+        if (output_bit != input_bit) {
+            return 0.0;
+        }
+        return input_bit == 0 ? Complex{1.0, 0.0} : Complex{0.0, -1.0};
+    case CliffordGate::CNOT:
+    case CliffordGate::CY:
+    case CliffordGate::CZ:
+    case CliffordGate::SWAP:
+        return 0.0;
+    }
+    return 0.0;
+}
+
+void apply_one_wire(std::vector<Complex>& state, CliffordGate gate, Wire wire) {
+    std::vector<Complex> output(state.size());
+    for (std::size_t column = 0; column < state.size(); ++column) {
+        const auto input_bit = (column >> wire) & 1U;
+        for (std::size_t output_bit = 0; output_bit < 2; ++output_bit) {
+            const auto row = (column & ~(std::size_t{1} << wire)) | (output_bit << wire);
+            output[row] += one_wire_element(gate, output_bit, input_bit) * state[column];
+        }
+    }
+    state.swap(output);
+}
+
+void apply_two_wire(std::vector<Complex>& state, const CliffordOperation& operation) {
+    std::vector<Complex> output(state.size());
+    const auto control = operation.wires[0];
+    const auto target = operation.wires[1];
+    for (std::size_t column = 0; column < state.size(); ++column) {
+        const bool control_bit = (column & (std::size_t{1} << control)) != 0;
+        const bool target_bit = (column & (std::size_t{1} << target)) != 0;
+        auto row = column;
+        Complex amplitude{1.0, 0.0};
+        switch (operation.gate) {
+        case CliffordGate::CNOT:
+            if (control_bit) {
+                row ^= std::size_t{1} << target;
+            }
+            break;
+        case CliffordGate::CY:
+            if (control_bit) {
+                row ^= std::size_t{1} << target;
+                amplitude = target_bit ? Complex{0.0, -1.0} : Complex{0.0, 1.0};
+            }
+            break;
+        case CliffordGate::CZ:
+            if (control_bit && target_bit) {
+                amplitude = -1.0;
+            }
+            break;
+        case CliffordGate::SWAP:
+            if (control_bit != target_bit) {
+                row ^= (std::size_t{1} << control) | (std::size_t{1} << target);
+            }
+            break;
+        case CliffordGate::X:
+        case CliffordGate::Y:
+        case CliffordGate::Z:
+        case CliffordGate::H:
+        case CliffordGate::S:
+        case CliffordGate::SAdjoint:
+            break;
+        }
+        output[row] += amplitude * state[column];
+    }
+    state.swap(output);
+}
+
+void apply_rotation(std::vector<Complex>& state, const PauliRotationOperation& operation) {
+    std::vector<Complex> output(state.size());
+    const auto cosine = std::cos(operation.angle / 2.0);
+    const auto sine = Complex{0.0, -std::sin(operation.angle / 2.0)};
+    for (std::size_t column = 0; column < state.size(); ++column) {
+        auto row = column;
+        Complex phase{1.0, 0.0};
+        for (Wire wire = 0; wire < operation.generator.num_wires(); ++wire) {
+            const bool bit = (column & (std::size_t{1} << wire)) != 0;
+            switch (operation.generator.at(wire)) {
+            case Pauli::I:
+                break;
+            case Pauli::X:
+                row ^= std::size_t{1} << wire;
+                break;
+            case Pauli::Y:
+                row ^= std::size_t{1} << wire;
+                phase *= bit ? Complex{0.0, -1.0} : Complex{0.0, 1.0};
+                break;
+            case Pauli::Z:
+                phase *= bit ? -1.0 : 1.0;
+                break;
+            }
+        }
+        output[column] += cosine * state[column];
+        output[row] += sine * phase * state[column];
+    }
+    state.swap(output);
+}
+
+std::vector<Complex> simulate_state(const Circuit& circuit) {
+    std::vector<Complex> state(std::size_t{1} << circuit.num_wires);
+    std::size_t initial_index = 0;
+    for (std::uint32_t wire = 0; wire < circuit.num_wires; ++wire) {
+        if ((circuit.initial_state.bits()[wire / 64] & (std::uint64_t{1} << (wire % 64))) != 0) {
+            initial_index |= std::size_t{1} << wire;
+        }
+    }
+    state[initial_index] = 1.0;
+    for (const auto& operation : circuit.gates) {
+        if (const auto* clifford = std::get_if<CliffordOperation>(&operation)) {
+            if (clifford->wires.size() == 1) {
+                apply_one_wire(state, clifford->gate, clifford->wires[0]);
+            } else {
+                apply_two_wire(state, *clifford);
+            }
+        } else if (const auto* rotation = std::get_if<PauliRotationOperation>(&operation)) {
+            apply_rotation(state, *rotation);
+        }
+    }
+    return state;
+}
+
+Scalar dense_expectation(const std::vector<Complex>& state, const Observable& observable) {
+    Complex result{};
+    for (const auto& item : observable) {
+        for (std::size_t column = 0; column < state.size(); ++column) {
+            auto row = column;
+            Complex amplitude{item.coeff, 0.0};
+            for (Wire wire = 0; wire < item.word.num_wires(); ++wire) {
+                const bool bit = (column & (std::size_t{1} << wire)) != 0;
+                switch (item.word.at(wire)) {
+                case Pauli::I:
+                    break;
+                case Pauli::X:
+                    row ^= std::size_t{1} << wire;
+                    break;
+                case Pauli::Y:
+                    row ^= std::size_t{1} << wire;
+                    amplitude *= bit ? Complex{0.0, -1.0} : Complex{0.0, 1.0};
+                    break;
+                case Pauli::Z:
+                    amplitude *= bit ? -1.0 : 1.0;
+                    break;
+                }
+            }
+            result += std::conj(state[row]) * amplitude * state[column];
+        }
+    }
+    REQUIRE(std::abs(result.imag()) < 1e-10);
+    return result.real();
+}
+
+BasisState random_basis_state(std::uint32_t num_wires, std::mt19937& generator) {
+    std::vector<Wire> one_bits;
+    for (Wire wire = 0; wire < num_wires; ++wire) {
+        if (generator() % 2U != 0) {
+            one_bits.push_back(wire);
+        }
+    }
+    return BasisState::from_one_wires(num_wires, one_bits);
+}
+
+std::vector<Operation> random_gates(std::uint32_t num_wires, std::mt19937& generator) {
+    constexpr std::array one_wire_gates{
+        CliffordGate::X, CliffordGate::Y, CliffordGate::Z,
+        CliffordGate::H, CliffordGate::S, CliffordGate::SAdjoint,
+    };
+    constexpr std::array two_wire_gates{
+        CliffordGate::CNOT,
+        CliffordGate::CY,
+        CliffordGate::CZ,
+        CliffordGate::SWAP,
+    };
+    std::uniform_int_distribution<std::uint32_t> gate_kind(0, 11);
+    std::uniform_int_distribution<std::uint32_t> wire_choice(0, 11);
+    std::uniform_int_distribution<std::uint32_t> pauli_choice(0, 3);
+    std::uniform_real_distribution<Scalar> angle_choice(-std::numbers::pi, std::numbers::pi);
+    std::vector<Operation> gates;
+    for (int gate_index = 0; gate_index < 20; ++gate_index) {
+        auto kind = gate_kind(generator);
+        if (gate_index % 7 == 0) {
+            kind = 10;
+        }
+        const auto first = wire_choice(generator) % num_wires;
+        if (kind < one_wire_gates.size()) {
+            gates.push_back(CliffordOperation{
+                one_wire_gates[kind],
+                {
+                    first,
+                },
+            });
+            continue;
+        }
+        if (kind >= one_wire_gates.size() + two_wire_gates.size()) {
+            Word pauli_generator{num_wires};
+            for (Wire wire = 0; wire < num_wires; ++wire) {
+                pauli_generator.set(wire, static_cast<Pauli>(pauli_choice(generator)));
+            }
+            gates.push_back(PauliRotationOperation{pauli_generator, angle_choice(generator)});
+            continue;
+        }
+        auto second = wire_choice(generator) % num_wires;
+        if (second == first) {
+            second = (first + 1) % num_wires;
+        }
+        gates.push_back(CliffordOperation{
+            two_wire_gates[kind - one_wire_gates.size()],
+            {
+                first,
+                second,
+            },
+        });
+    }
+    return gates;
+}
+
+Observable random_observable(std::uint32_t num_wires, std::mt19937& generator) {
+    std::uniform_int_distribution<std::uint32_t> pauli_choice(0, 3);
+    std::uniform_real_distribution<Scalar> coefficient_choice(-1.0, 1.0);
+    Observable observable;
+    for (int item_index = 0; item_index < 4; ++item_index) {
+        Word word{num_wires};
+        for (Wire wire = 0; wire < num_wires; ++wire) {
+            word.set(wire, static_cast<Pauli>(pauli_choice(generator)));
+        }
+        observable.push_back({word, coefficient_choice(generator)});
+    }
+    return observable;
+}
+
+} // namespace
+
+TEST_CASE("Fixed Julia propagation fixture matches every final term", "[T09]") {
+    const auto circuit = fixture_circuit();
+    const auto observable = fixture_observable();
+    const auto sorted = propagate<SortedPauliSum<Word>>(circuit, observable);
+    const auto hashed = propagate<HashPauliSum<Word>>(circuit, observable);
+
+    REQUIRE(sorted.expectation == Catch::Approx(0.9491583157201767).margin(1e-12));
+    REQUIRE(sorted.terms.size() == 10);
+    require_term(sorted, "IX", 0.5582127434044083);
+    require_term(sorted, "IZ", 0.029975541711939835);
+    require_term(sorted, "XX", 0.3571878901344828);
+    require_term(sorted, "XZ", -0.15524500295764326);
+    require_term(sorted, "YI", 0.361615431964962);
+    require_term(sorted, "YX", -0.0779734947352688);
+    require_term(sorted, "YZ", 0.03388971394365301);
+    require_term(sorted, "ZI", 0.9323273456060345);
+    require_term(sorted, "ZX", 0.030243046193377053);
+    require_term(sorted, "ZZ", -0.013144571597797569);
+    REQUIRE(hashed.expectation == Catch::Approx(sorted.expectation).margin(1e-12));
+    REQUIRE(hashed.terms.size() == sorted.terms.size());
+    REQUIRE(sorted.stats.generated_terms > sorted.terms.size());
+    REQUIRE(sorted.stats.peak_terms >= sorted.terms.size());
+}
+
+TEST_CASE("Fixed Julia truncated propagation fixture matches the stepwise mask",
+          "[T09][T10][T11]") {
+    PropagationOptions options;
+    options.min_abs_coeff = 0.2;
+    const auto result = propagate(fixture_circuit(), fixture_observable(), options);
+
+    REQUIRE(result.terms.size() == 4);
+    require_term(result, "IX", 0.5582127434044083);
+    require_term(result, "XX", 0.3571878901344828);
+    require_term(result, "YI", 0.361615431964962);
+    require_term(result, "ZI", 0.9323273456060345);
+    REQUIRE(result.expectation == Catch::Approx(0.9323273456060345).margin(1e-12));
+    REQUIRE(result.stats.discarded_terms > 0);
+}
+
+TEST_CASE("Fixed-seed Clifford circuits from 2 to 12 wires match dense statevectors", "[T09]") {
+    constexpr std::uint32_t seed = 0x434c4946;
+    CAPTURE(seed);
+    std::mt19937 generator{seed}; // NOLINT(bugprone-random-generator-seed)
+    for (std::uint32_t num_wires = 2; num_wires <= 12; ++num_wires) {
+        CAPTURE(num_wires);
+        auto basis = random_basis_state(num_wires, generator);
+        auto gates = random_gates(num_wires, generator);
+        auto observable = random_observable(num_wires, generator);
+        const Circuit circuit{
+            num_wires,
+            basis,
+            std::move(gates),
+        };
+        const auto result = propagate(circuit, observable);
+        const auto expected = dense_expectation(simulate_state(circuit), observable);
+        REQUIRE(result.expectation == Catch::Approx(expected).margin(1e-10));
+    }
+}
+
+TEST_CASE("Truncation merges first and keeps coefficients exactly at threshold", "[T10][T11]") {
+    const Circuit circuit{
+        2,
+        BasisState::zero(2),
+        {
+            CliffordOperation{
+                CliffordGate::X,
+                {
+                    0,
+                },
+            },
+        },
+    };
+    const Observable observable{
+        term("XI", 0.006), term("XI", 0.006), term("YI", 0.01),  term("ZI", -0.01),
+        term("II", 0.004), term("IZ", 0.02),  term("IZ", -0.02),
+    };
+    PropagationOptions options;
+    options.min_abs_coeff = 0.01;
+    const auto result = propagate(circuit, observable, options);
+
+    REQUIRE(result.terms.size() == 3);
+    require_term(result, "XI", 0.012);
+    require_term(result, "YI", -0.01);
+    require_term(result, "ZI", 0.01);
+    REQUIRE(result.stats.discarded_terms == 1);
+    REQUIRE(result.stats.discarded_l1 == Catch::Approx(0.004));
+    REQUIRE(result.stats.discarded_l2_squared == Catch::Approx(0.004 * 0.004));
+
+    const Circuit empty_circuit{
+        2,
+        BasisState::zero(2),
+        {
+            IdentityOperation{},
+            GlobalPhaseOperation{},
+        },
+    };
+    PropagationOptions aggressive;
+    aggressive.min_abs_coeff = 1.0;
+    const auto zero_gate = propagate(empty_circuit, Observable{term("ZI", 0.5)}, aggressive);
+    REQUIRE(zero_gate.terms.size() == 1);
+    REQUIRE(zero_gate.expectation == Catch::Approx(0.5));
+}
+
+TEST_CASE("Weight filtering and the expectation error bound are explicit", "[T11]") {
+    const Circuit circuit{
+        2,
+        BasisState::zero(2),
+        {
+            CliffordOperation{
+                CliffordGate::H,
+                {
+                    0,
+                },
+            },
+        },
+    };
+    const Observable observable{term("II", 1.0), term("XI", 0.4), term("XX", 0.3)};
+    const auto exact = propagate(circuit, observable);
+    PropagationOptions options;
+    options.max_weight = 1;
+    const auto approximate = propagate(circuit, observable, options);
+
+    REQUIRE(approximate.stats.discarded_terms > 0);
+    REQUIRE(approximate.expectation == Catch::Approx(1.4));
+    require_term(approximate, "ZI", 0.4);
+    REQUIRE(std::abs(exact.expectation - approximate.expectation) <=
+            approximate.stats.discarded_l1 + 1e-12);
+    for (const auto& item : approximate.terms) {
+        REQUIRE(item.word.weight() <= 1);
+    }
+}
+
+TEST_CASE("Resource and invalid numeric limits fail explicitly", "[T12]") {
+    const auto circuit = fixture_circuit();
+    const auto observable = fixture_observable();
+    PropagationOptions limited;
+    limited.max_terms = 1;
+    REQUIRE_THROWS_AS(propagate(circuit, observable, limited), ResourceLimitError);
+
+    const Circuit one_rotation{
+        2,
+        BasisState::zero(2),
+        {
+            PauliRotationOperation{Word::from_string("XI"), 0.5},
+        },
+    };
+    REQUIRE_THROWS_AS(propagate(one_rotation, Observable{term("ZI", 1.0)}, limited),
+                      ResourceLimitError);
+    const Circuit zero_angle_rotation{
+        2,
+        BasisState::zero(2),
+        {
+            PauliRotationOperation{Word::from_string("XI"), 0.0},
+        },
+    };
+    REQUIRE_NOTHROW(propagate(zero_angle_rotation, Observable{term("ZI", 1.0)}, limited));
+    REQUIRE_THROWS_AS(
+        propagation_detail::checked_count_add(std::numeric_limits<std::size_t>::max(), 1),
+        ResourceLimitError);
+
+    PropagationOptions invalid_threshold;
+    invalid_threshold.min_abs_coeff = -0.1;
+    REQUIRE_THROWS_AS(propagate(circuit, observable, invalid_threshold), std::invalid_argument);
+    invalid_threshold.min_abs_coeff = std::numeric_limits<double>::quiet_NaN();
+    REQUIRE_THROWS_AS(propagate(circuit, observable, invalid_threshold), std::invalid_argument);
+
+    auto invalid_observable = observable;
+    invalid_observable.front().coeff = std::numeric_limits<double>::infinity();
+    REQUIRE_THROWS_AS(propagate(circuit, invalid_observable), std::invalid_argument);
+    const Circuit invalid_gate{
+        2,
+        BasisState::zero(2),
+        {
+            CliffordOperation{CliffordGate::CNOT, {0, 2}},
+        },
+    };
+    REQUIRE_THROWS_AS(propagate(invalid_gate, observable), std::out_of_range);
+    const Circuit invalid_angle{
+        2,
+        BasisState::zero(2),
+        {
+            PauliRotationOperation{
+                Word::from_string("XI"),
+                std::numeric_limits<double>::infinity(),
+            },
+        },
+    };
+    REQUIRE_THROWS_AS(propagate(invalid_angle, observable), std::invalid_argument);
+}
+
+TEST_CASE("Computational basis overlap handles subsets, parity, and X/Y zeros", "[T13]") {
+    const std::array<Wire, 2> one_bits{0, 2};
+    const Circuit circuit{3, BasisState::from_one_wires(3, one_bits), {}};
+    const Observable observable{
+        term("XII", 2.0),   term("IYI", 3.0),  term("ZII", 0.5),
+        term("IIZ", -0.25), term("ZIZ", 0.75), term("III", 0.2),
+    };
+    const auto result = propagate(circuit, observable);
+
+    REQUIRE(result.expectation == Catch::Approx(0.7));
+}
+
+TEST_CASE("Hamiltonian terms and multiple measurements propagate independently", "[T14][T15]") {
+    const Circuit circuit{
+        2,
+        BasisState::zero(2),
+        {
+            PauliRotationOperation{Word::from_string("XI"), 0.3},
+            CliffordOperation{CliffordGate::CNOT, {0, 1}},
+        },
+    };
+    const Observable hamiltonian{
+        term("ZI", 1.0), term("ZI", -0.25), term("ZI", 0.25), term("II", 0.5), term("XX", -0.2),
+    };
+    const std::array<Observable, 3> observables{
+        hamiltonian,
+        Observable{term("XI", 1.0)},
+        Observable{term("YI", 1.0)},
+    };
+    PropagationOptions options;
+    options.min_abs_coeff = 0.15;
+    const auto results = propagate_observables(circuit, observables, options);
+
+    REQUIRE(results.size() == observables.size());
+    REQUIRE(results[0].expectation == Catch::Approx(0.5 + std::cos(0.3)));
+    REQUIRE(terms_differ(results[1].terms, results[2].terms));
+}
+
+TEST_CASE("Basis state and circuit dimensions are validated", "[T12][T13]") {
+    const std::array<Wire, 2> repeated{1, 1};
+    const std::array<Wire, 1> outside{3};
+    REQUIRE_THROWS_AS(BasisState::from_one_wires(3, repeated), std::invalid_argument);
+    REQUIRE_THROWS_AS(BasisState::from_one_wires(3, outside), std::out_of_range);
+    const Circuit wrong_state{2, BasisState::zero(3), {}};
+    REQUIRE_THROWS_AS(propagate(wrong_state, Observable{term("ZI", 1.0)}), std::invalid_argument);
+}

@@ -71,6 +71,9 @@ if(PAULIPROP_BUILD_TESTS)
         pauliprop_tests
         cpp/tests/test_toolchain.cpp
         cpp/tests/test_pauli_algebra.cpp
+        cpp/tests/test_clifford.cpp
+        cpp/tests/test_pauli_rotation.cpp
+        cpp/tests/test_propagation.cpp
         cpp/tests/test_pauli_sum.cpp
     )
     target_link_libraries(pauliprop_tests PRIVATE pauliprop_core Catch2::Catch2WithMain)
