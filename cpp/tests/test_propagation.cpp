@@ -323,7 +323,7 @@ Observable random_observable(std::uint32_t num_wires, std::mt19937& generator) {
 
 } // namespace
 
-TEST_CASE("Fixed Julia propagation fixture matches every final term", "[T09]") {
+TEST_CASE("Independent fixed example matches Julia exact final terms", "[T09]") {
     const auto circuit = fixture_circuit();
     const auto observable = fixture_observable();
     const auto sorted = propagate<SortedPauliSum<Word>>(circuit, observable);
@@ -347,8 +347,7 @@ TEST_CASE("Fixed Julia propagation fixture matches every final term", "[T09]") {
     REQUIRE((sorted.stats.peak_terms >= sorted.terms.size()));
 }
 
-TEST_CASE("Fixed Julia truncated propagation fixture matches the stepwise mask",
-          "[T09][T10][T11]") {
+TEST_CASE("Independent fixed example matches Julia truncated final terms", "[T09][T10][T11]") {
     PropagationOptions options;
     options.min_abs_coeff = 0.2;
     const auto result = propagate(fixture_circuit(), fixture_observable(), options);
@@ -556,6 +555,11 @@ TEST_CASE("Hamiltonian terms and multiple measurements propagate independently",
         const auto separate = propagate(circuit, observables[index], options);
         REQUIRE((results[index].expectation == Catch::Approx(separate.expectation).margin(1e-12)));
         REQUIRE((!terms_differ(results[index].terms, separate.terms)));
+        REQUIRE((results[index].stats.generated_terms == separate.stats.generated_terms));
+        REQUIRE((results[index].stats.merged_terms == separate.stats.merged_terms));
+        REQUIRE((results[index].stats.discarded_terms == separate.stats.discarded_terms));
+        REQUIRE((results[index].stats.discarded_l1 ==
+                 Catch::Approx(separate.stats.discarded_l1).margin(1e-12)));
     }
 
     const Circuit preserve_z{
@@ -655,16 +659,23 @@ struct JuliaStep {
     Scalar expectation;
 };
 struct JuliaCase {
+    Circuit circuit;
+    Observable observable;
     Scalar threshold;
     std::vector<JuliaStep> steps;
+    Observable final_terms;
+    Scalar final_expectation;
 };
 
 void require_terms_close(const Observable& actual, const Observable& expected) {
     REQUIRE((actual.size() == expected.size()));
     for (const auto& item : expected) {
         CAPTURE(item.word.to_string());
-        REQUIRE((coefficient_of(actual, item.word.to_string()) ==
-                 Catch::Approx(item.coeff).margin(1e-12)));
+        const auto found =
+            std::find_if(actual.begin(), actual.end(),
+                         [&item](const auto& candidate) { return candidate.word == item.word; });
+        REQUIRE((found != actual.end()));
+        REQUIRE((found->coeff == Catch::Approx(item.coeff).margin(1e-12)));
     }
 }
 
@@ -672,13 +683,18 @@ void require_terms_close(const Observable& actual, const Observable& expected) {
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("Checked-in Julia JSON drives every reverse propagation step", "[T09][T10][T11]") {
 #include "generated/julia_propagation.inc"
-    const auto full = fixture_circuit();
     for (const auto& fixture : julia_cases) {
         for (const auto backend : {0, 1}) {
-            auto current = fixture_observable();
+            auto current = fixture.observable;
             for (const auto& step : fixture.steps) {
                 CAPTURE(fixture.threshold, backend, step.gate_index);
-                const Circuit one_gate{2, BasisState::zero(2), {full.gates[step.gate_index]}};
+                const Circuit one_gate{
+                    fixture.circuit.num_wires,
+                    fixture.circuit.initial_state,
+                    {
+                        fixture.circuit.gates.at(step.gate_index),
+                    },
+                };
                 const auto merged = backend == 0
                                         ? propagate<HashPauliSum<Word>>(one_gate, current)
                                         : propagate<SortedPauliSum<Word>>(one_gate, current);
@@ -698,6 +714,15 @@ TEST_CASE("Checked-in Julia JSON drives every reverse propagation step", "[T09][
                 REQUIRE((retained.expectation == Catch::Approx(step.expectation).margin(1e-12)));
                 current = retained.terms;
             }
+            PropagationOptions options;
+            options.min_abs_coeff = fixture.threshold;
+            const auto full =
+                backend == 0
+                    ? propagate<HashPauliSum<Word>>(fixture.circuit, fixture.observable, options)
+                    : propagate<SortedPauliSum<Word>>(fixture.circuit, fixture.observable, options);
+            require_terms_close(full.terms, fixture.final_terms);
+            require_terms_close(full.terms, current);
+            REQUIRE((full.expectation == Catch::Approx(fixture.final_expectation).margin(1e-12)));
         }
     }
 }
@@ -729,4 +754,72 @@ TEST_CASE("Backends agree on cross-limb propagation and diagnostics", "[T09][T12
     REQUIRE((hashed.stats.merged_terms == sorted.stats.merged_terms));
     REQUIRE((hashed.stats.discarded_terms == sorted.stats.discarded_terms));
     REQUIRE((hashed.stats.discarded_l1 == Catch::Approx(sorted.stats.discarded_l1).margin(1e-12)));
+}
+
+TEST_CASE("Cross-limb CNOT has an independent parity expectation", "[T07][T09][T13]") {
+    const std::array<Wire, 1> one_wires{63};
+    const Circuit circuit{
+        65,
+        BasisState::from_one_wires(65, one_wires),
+        {
+            CliffordOperation{
+                CliffordGate::CNOT,
+                {63, 64},
+            },
+        },
+    };
+    auto target_z = std::string(65, 'I');
+    target_z[64] = 'Z';
+    auto expected_word = target_z;
+    expected_word[63] = 'Z';
+    const auto result = propagate(circuit, Observable{term(target_z, 1.0)});
+    REQUIRE((result.terms.size() == 1));
+    REQUIRE((result.terms[0].word.to_string() == expected_word));
+    REQUIRE((result.expectation == Catch::Approx(-1.0)));
+}
+
+void require_stats_close(const PropagationStats& lhs, const PropagationStats& rhs) {
+    REQUIRE((lhs.generated_terms == rhs.generated_terms));
+    REQUIRE((lhs.merged_terms == rhs.merged_terms));
+    REQUIRE((lhs.discarded_terms == rhs.discarded_terms));
+    REQUIRE((lhs.peak_terms == rhs.peak_terms));
+    REQUIRE((lhs.discarded_l1 == Catch::Approx(rhs.discarded_l1).margin(1e-11)));
+    REQUIRE((lhs.discarded_l2_squared == Catch::Approx(rhs.discarded_l2_squared).margin(1e-11)));
+}
+
+// Catch2 assertion macros inside three bounded loops inflate the reported complexity.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("Multiple seeds compare propagation backends and dense expectations", "[T09][T11]") {
+    for (const std::uint32_t seed : {0x434c4946U, 0x5041554cU, 0x512024U}) {
+        std::mt19937 generator{seed}; // NOLINT(bugprone-random-generator-seed)
+        for (std::uint32_t wires = 2; wires <= 10; ++wires) {
+            CAPTURE(seed, wires);
+            const Circuit circuit{
+                wires,
+                random_basis_state(wires, generator),
+                random_gates(wires, generator),
+            };
+            auto observable = random_observable(wires, generator);
+            // A local identity term guarantees a nonzero exact expectation without
+            // relying on the random high-weight support overlapping the state.
+            observable.push_back({Word{wires}, 2.0});
+            const auto dense = dense_expectation(simulate_state(circuit), observable);
+            const auto exact_hash = propagate<HashPauliSum<Word>>(circuit, observable);
+            const auto exact_sorted = propagate<SortedPauliSum<Word>>(circuit, observable);
+            REQUIRE((exact_hash.expectation == Catch::Approx(dense).margin(1e-10)));
+            require_terms_close(exact_hash.terms, exact_sorted.terms);
+            require_stats_close(exact_hash.stats, exact_sorted.stats);
+            for (const Scalar threshold : {0.01, 0.1, 0.2}) {
+                CAPTURE(threshold);
+                PropagationOptions options;
+                options.min_abs_coeff = threshold;
+                const auto hashed = propagate<HashPauliSum<Word>>(circuit, observable, options);
+                const auto sorted = propagate<SortedPauliSum<Word>>(circuit, observable, options);
+                require_terms_close(hashed.terms, sorted.terms);
+                require_stats_close(hashed.stats, sorted.stats);
+                REQUIRE(
+                    (std::abs(dense - hashed.expectation) <= hashed.stats.discarded_l1 + 1e-10));
+            }
+        }
+    }
 }
