@@ -1,12 +1,14 @@
 #include <pauliprop/propagation/propagator.hpp>
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
 #include <array>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -75,15 +77,18 @@ pauliprop::Circuit make_circuit(std::uint32_t num_wires,
     return circuit;
 }
 
-std::vector<pauliprop::Scalar>
-execute_native(std::uint32_t num_wires, const std::vector<pauliprop::Wire>& one_wires,
-               const std::vector<NativeGate>& gates,
-               const std::vector<std::vector<NativeTerm>>& observables,
-               pauliprop::Scalar min_abs_coeff) {
+std::vector<pauliprop::Scalar> execute_native(
+    std::uint32_t num_wires, const std::vector<pauliprop::Wire>& one_wires,
+    const std::vector<NativeGate>& gates, const std::vector<std::vector<NativeTerm>>& observables,
+    pauliprop::Scalar min_abs_coeff, std::optional<std::uint32_t> max_weight,
+    std::optional<std::size_t> max_terms, std::optional<std::size_t> max_input_contributions) {
     using namespace pauliprop;
     const auto circuit = make_circuit(num_wires, one_wires, gates);
     PropagationOptions options;
     options.min_abs_coeff = min_abs_coeff;
+    options.max_weight = max_weight;
+    options.max_terms = max_terms;
+    options.max_input_contributions = max_input_contributions;
     std::vector<Scalar> results;
     results.reserve(observables.size());
     for (const auto& measurement : observables) {

@@ -31,29 +31,85 @@ class PauliPropagationDevice(Device):
     name = "PennyLane Pauli Propagation (CPU)"
 
     def __init__(
-        self, wires=None, shots=None, *, min_abs_coeff=0.0, allow_approximate_finite_diff=False
+        self,
+        wires=None,
+        shots=None,
+        *,
+        min_abs_coeff=0.0,
+        max_weight=None,
+        max_terms=None,
+        max_input_contributions=None,
+        max_workspace_bytes=None,
+        allow_approximate_finite_diff=False,
     ):
         if shots is not None:
             raise ValueError("Finite shots are not supported")
         if not math.isfinite(min_abs_coeff) or min_abs_coeff < 0:
             raise ValueError("min_abs_coeff must be finite and non-negative")
+        if max_workspace_bytes is not None:
+            raise ValueError("max_workspace_bytes is unsupported")
+        for name, value in (
+            ("max_weight", max_weight),
+            ("max_terms", max_terms),
+            ("max_input_contributions", max_input_contributions),
+        ):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise ValueError(f"{name} must be a non-negative integer")
+        if max_weight is not None and max_weight > 512:
+            raise ValueError("max_weight cannot exceed 512")
         super().__init__(wires=wires, shots=None)
         self.min_abs_coeff = float(min_abs_coeff)
+        self.max_weight = max_weight
+        self.max_terms = max_terms
+        self.max_input_contributions = max_input_contributions
         self.allow_approximate_finite_diff = bool(allow_approximate_finite_diff)
 
     def setup_execution_config(self, config=None, circuit=None):
         """Reject exact shift rules for a truncated serialized gate schedule."""
-        if config is not None and config.derivative_order != 1:
+        self._validate_config(config)
+        if circuit is not None:
+            self._validate_tape(circuit)
+        return super().setup_execution_config(config, circuit)
+
+    def _validate_config(self, config):
+        if config is None:
+            return
+        if config.derivative_order != 1:
             raise ValueError("Only first-order PennyLane gradient transforms are supported")
-        if self.min_abs_coeff > 0 and config is not None and config.gradient_method is not None:
-            if not (
-                self.allow_approximate_finite_diff
-                and config.gradient_method == qml.gradients.finite_diff
+        if (
+            config.use_device_gradient
+            or config.use_device_jacobian_product
+            or config.grad_on_execution
+        ):
+            raise ValueError("Native gradients are unavailable in M3")
+        method = config.gradient_method
+        if method in {"device", "backprop", "adjoint"}:
+            raise ValueError("Native or backprop gradients are unavailable in M3")
+        if self.min_abs_coeff > 0 and method is not None:
+            if not self.allow_approximate_finite_diff or method not in (
+                "finite-diff",
+                qml.gradients.finite_diff,
             ):
                 raise ValueError(
                     "Lossy propagation requires explicit finite-diff opt-in or diff_method=None"
                 )
-        return super().setup_execution_config(config, circuit)
+
+    def _validate_tape(self, tape):
+        if self.wires is not None:
+            for wire in tape.wires:
+                if wire not in self.wires:
+                    raise ValueError(f"Tape wire {wire!r} is not on this device")
+        all_parameters = tape.get_parameters(trainable_only=False)
+        for index in tape.trainable_params:
+            if index >= len(tape.par_info):
+                raise ValueError("Invalid trainable parameter index")
+            info = tape.par_info[index]
+            if info["op_idx"] >= len(tape.operations) and qml.math.requires_grad(
+                all_parameters[index]
+            ):
+                raise ValueError("trainable observable coefficients are unsupported")
 
     def supports_derivatives(self, execution_config=None, circuit=None):
         """Native derivatives begin in M4; M3 uses PennyLane transforms."""
@@ -73,8 +129,22 @@ class PauliPropagationDevice(Device):
         return program
 
     def _expand_operation(self, operation, depth=0):
+        if operation.name == "GlobalPhase":
+            if not math.isfinite(float(operation.parameters[0])):
+                raise ValueError("GlobalPhase parameter must be finite")
         if operation.name in _CLIFFORD | _ROTATIONS | _NOOPS:
             return [operation]
+        if operation.name.startswith("Adjoint(") and depth < 8:
+            base = operation.base
+            if base.name in _ROTATIONS:
+                return [getattr(qml, base.name)(-base.parameters[0], wires=base.wires)]
+            if base.name == "GlobalPhase":
+                return self._expand_operation(qml.GlobalPhase(-base.parameters[0]), depth + 1)
+            if base.name in _DECOMPOSE:
+                expanded = []
+                for part in reversed(base.decomposition()):
+                    expanded.extend(self._expand_operation(qml.adjoint(part), depth + 1))
+                return expanded
         if operation.name not in _DECOMPOSE or depth >= 8:
             raise ValueError(f"Unsupported operation: {operation.name}")
         expanded = []
@@ -89,6 +159,7 @@ class PauliPropagationDevice(Device):
             raise ValueError("Finite shots are not supported")
         if tape.batch_size is not None:
             raise ValueError("Broadcasted tapes must pass through device preprocessing")
+        self._validate_tape(tape)
         wires = list(self.wires) if self.wires is not None else list(tape.wires)
         if not wires:
             raise ValueError("At least one wire is required")
@@ -128,7 +199,11 @@ class PauliPropagationDevice(Device):
             terms = []
             for pauli_word, coefficient in sentence.items():
                 value = complex(coefficient)
-                if abs(value.imag) > 1e-12 or not math.isfinite(value.real):
+                if (
+                    not math.isfinite(value.real)
+                    or not math.isfinite(value.imag)
+                    or abs(value.imag) > 1e-12
+                ):
                     raise ValueError("Observable coefficients must be finite and real")
                 letters = ["I"] * len(wires)
                 for wire, letter in pauli_word.items():
@@ -139,12 +214,18 @@ class PauliPropagationDevice(Device):
 
     def execute(self, circuits, execution_config=None):
         """Execute an analytic batch, preserving independent observable truncation."""
-        del execution_config
+        self._validate_config(execution_config)
         single = isinstance(circuits, qml.tape.QuantumScript)
         tapes = (circuits,) if single else circuits
         results = []
         for tape in tapes:
             serialized = self._serialize(tape)
-            values = _core.execute_native(*serialized, self.min_abs_coeff)
+            values = _core.execute_native(
+                *serialized,
+                self.min_abs_coeff,
+                self.max_weight,
+                self.max_terms,
+                self.max_input_contributions,
+            )
             results.append(values[0] if len(values) == 1 else tuple(values))
         return results[0] if single else tuple(results)
