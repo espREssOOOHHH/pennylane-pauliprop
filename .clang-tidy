@@ -1,0 +1,10 @@
+Checks: >-
+  -*,
+  bugprone-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -readability-magic-numbers
+WarningsAsErrors: ''
+HeaderFilterRegex: 'cpp/.*'
+

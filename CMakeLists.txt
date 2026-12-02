@@ -1,0 +1,79 @@
+cmake_minimum_required(VERSION 3.25...4.4)
+
+project(pennylane_pauliprop VERSION 0.1.0 LANGUAGES CXX)
+
+option(PAULIPROP_ENABLE_OPENMP "Enable OpenMP parallel kernels when available" OFF)
+option(PAULIPROP_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(PAULIPROP_BUILD_PYTHON "Build the nanobind Python extension" ON)
+option(PAULIPROP_BUILD_TESTS "Build the C++ unit tests" OFF)
+
+add_library(pauliprop_core INTERFACE)
+target_include_directories(
+    pauliprop_core
+    INTERFACE
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp/include>
+        $<INSTALL_INTERFACE:include>
+)
+target_compile_features(pauliprop_core INTERFACE cxx_std_20)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(pauliprop_core INTERFACE -Wall -Wextra -Wpedantic)
+endif()
+
+if(PAULIPROP_ENABLE_SANITIZERS)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(pauliprop_core INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(pauliprop_core INTERFACE -fsanitize=address,undefined)
+    else()
+        message(FATAL_ERROR "PAULIPROP_ENABLE_SANITIZERS requires Clang or GCC")
+    endif()
+endif()
+
+if(PAULIPROP_BUILD_PYTHON)
+    if(DEFINED Python_EXECUTABLE AND NOT DEFINED Python_ROOT_DIR)
+        execute_process(
+            COMMAND "${Python_EXECUTABLE}" -c "import sys; print(sys.base_prefix)"
+            OUTPUT_VARIABLE PAULIPROP_PYTHON_ROOT
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            COMMAND_ERROR_IS_FATAL ANY
+        )
+        set(Python_ROOT_DIR "${PAULIPROP_PYTHON_ROOT}" CACHE PATH "Python base prefix")
+    endif()
+
+    find_package(Python 3.12 COMPONENTS Interpreter Development.Module REQUIRED)
+    execute_process(
+        COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
+        OUTPUT_VARIABLE nanobind_DIR
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+    find_package(nanobind CONFIG REQUIRED PATHS "${nanobind_DIR}" NO_DEFAULT_PATH)
+
+    nanobind_add_module(_core NB_STATIC cpp/bindings.cpp)
+    target_link_libraries(_core PRIVATE pauliprop_core)
+    set_target_properties(_core PROPERTIES CXX_EXTENSIONS OFF)
+    install(TARGETS _core LIBRARY DESTINATION pennylane_pauliprop)
+endif()
+
+install(DIRECTORY cpp/include/ DESTINATION include)
+
+if(PAULIPROP_ENABLE_OPENMP)
+    find_package(OpenMP COMPONENTS CXX REQUIRED)
+    target_link_libraries(pauliprop_core INTERFACE OpenMP::OpenMP_CXX)
+endif()
+
+if(PAULIPROP_BUILD_TESTS)
+    enable_testing()
+    find_package(Catch2 3 CONFIG REQUIRED)
+
+    add_executable(
+        pauliprop_tests
+        cpp/tests/test_toolchain.cpp
+        cpp/tests/test_pauli_algebra.cpp
+        cpp/tests/test_pauli_sum.cpp
+    )
+    target_link_libraries(pauliprop_tests PRIVATE pauliprop_core Catch2::Catch2WithMain)
+
+    include(Catch)
+    catch_discover_tests(pauliprop_tests)
+endif()
+

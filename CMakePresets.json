@@ -1,0 +1,94 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "dev",
+      "displayName": "Developer build (C++20, Debug)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_STANDARD": "20",
+        "CMAKE_CXX_EXTENSIONS": "OFF",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "PAULIPROP_ENABLE_OPENMP": "OFF",
+        "Python_EXECUTABLE": "${sourceDir}/.venv/bin/python"
+      }
+    },
+    {
+      "name": "test",
+      "displayName": "Developer build with C++ unit tests",
+      "inherits": "dev",
+      "binaryDir": "${sourceDir}/build/test",
+      "cacheVariables": {
+        "PAULIPROP_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "core-test",
+      "displayName": "Standalone C++ core unit tests",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/core-test",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_STANDARD": "20",
+        "CMAKE_CXX_EXTENSIONS": "OFF",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "PAULIPROP_ENABLE_OPENMP": "OFF",
+        "PAULIPROP_BUILD_PYTHON": "OFF",
+        "PAULIPROP_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "core-test-sanitized",
+      "displayName": "Standalone C++ tests with ASan and UBSan",
+      "inherits": "core-test",
+      "binaryDir": "${sourceDir}/build/core-test-sanitized",
+      "cacheVariables": {
+        "PAULIPROP_ENABLE_SANITIZERS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "dev",
+      "configurePreset": "dev"
+    },
+    {
+      "name": "test",
+      "configurePreset": "test"
+    },
+    {
+      "name": "core-test",
+      "configurePreset": "core-test"
+    },
+    {
+      "name": "core-test-sanitized",
+      "configurePreset": "core-test-sanitized"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "test",
+      "configurePreset": "test",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "core-test",
+      "configurePreset": "core-test",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "core-test-sanitized",
+      "configurePreset": "core-test-sanitized",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}
+
