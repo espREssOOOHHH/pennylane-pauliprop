@@ -1,6 +1,6 @@
 # PennyLane PauliProp
 
-A C++20 sparse Pauli propagation simulator exposed as the PennyLane device `pauliprop.cpu`. The standalone C++ core implements Pauli algebra and sparse sums, Clifford and PauliRotation propagation, merge-before-truncate policies, propagation diagnostics, and computational-basis expectations. The PennyLane plugin currently provides device discovery only; `execute`, QNode integration, and gradients remain planned and are not wired to the core yet.
+A C++20 sparse Pauli propagation simulator exposed as the PennyLane device `pauliprop.cpu`. The standalone C++ core implements Pauli algebra and sparse sums, Clifford and PauliRotation propagation, merge-before-truncate policies, propagation diagnostics, and computational-basis expectations. The PennyLane plugin now executes a first analytic expectation-value subset through the native core: basic Clifford gates, RX/RY/RZ, initial BasisState, Pauli observables and real Pauli sums. Exact-mode `best`, parameter-shift and finite-diff use PennyLane transforms; native derivatives and broader M3 preprocessing remain under development.
 
 The maintained contract is [docs/SDS.md](docs/SDS.md). See [CONTEXT.md](CONTEXT.md) for acceptance status and revision-specific validation, [AGENTS.md](AGENTS.md) for development rules, and the [four-stage research plan](docs/research/2026-12-01_research-plan.md) for the roadmap.
 
