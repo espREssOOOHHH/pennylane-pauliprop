@@ -31,7 +31,7 @@ T01–T06 测试文件位于 cpp/tests。随机失败上下文包含固定 seed�
 
 ## 最近本地验证
 
-被测代码修订：`2484f9d9326f546a4ab483f16568b0099ef92550387f3899f3178ebf64f86a20`。验证发生在该提交对应的整改工作区；随后构建依赖精确固定并重新构建 wheel/native、重跑 pytest。下列记录只对应这份源码，不使用历史测试数量推断未来修改通过。
+被测代码修订：`2484f9d9326f546a4ab483f16568b0099ef92550387f3899f3178ebf64f86a20`。验证发生在该提交对应的整改工作区；随后构建依赖精确固定并重新构建 wheel/native、重跑 pytest。远端诊断后的断言括号修正与 `.python-version` minor 选择基于 `507560a` 工作区，再运行完整门禁（18 CTest、5 pytest、全部静态检查）通过；clang-format18 与 lock 检查同样通过。下列记录只对应这份源码，不使用历史测试数量推断未来修改通过。
 
 环境：macOS 27.2.1 (26B131)、arm64；完整门禁 build/test 使用 Homebrew Clang/LLVM 23.1.6；既有 core-test/core-test-sanitized 缓存使用 Apple Clang 21.0.0。CMake 4.5.1、Ninja 1.13.2、Catch2 3.16.1；uv 0.11.24、Python 3.13.18、PennyLane 0.45.1、nanobind 3.1.0、pytest 9.2.0、Ruff 0.17.6、NumPy 2.5.5。隔离构建依赖固定 scikit-build-core 1.1.2、nanobind 3.1.0，不作为额外运行时依赖。
 
@@ -45,7 +45,7 @@ T01–T06 测试文件位于 cpp/tests。随机失败上下文包含固定 seed�
 | uv build --wheel | Release wheel 构建通过（本地，不作为 wheel 发布矩阵验收） |
 | clang-format 18.1.8 --dry-run --Werror（所有 C++） | 通过；本地 LLVM 23 格式与 CI 18 基线一致 |
 | git diff --check / uv lock --check | 通过 |
-| Linux x86_64 / macOS arm64 远端 CI | [首轮 run 46808305064](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46808305064)：Linux ASan/UBSan 通过；两平台 quality 失败，正在排查。依赖安装/架构检查通过；增加有界诊断 annotation 以读取实际错误 |
+| Linux x86_64 / macOS arm64 远端 CI | [首轮 run 46808305064](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46808305064)：Linux ASan/UBSan 通过；两平台 quality 失败；[诊断轮 46808802161](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46808802161) 确认 macOS 缺少 Python 3.13.18，Linux LLVM18/Catch2 3.4 断言展开触发 bugprone-chained-comparison 误报。已将 Python 选择固定为3.13 minor，并为 REQUIRE 表达式加括号；完整本地门禁重新通过，等待修正轮 CI |
 
 ## 上游参考与已知成本
 

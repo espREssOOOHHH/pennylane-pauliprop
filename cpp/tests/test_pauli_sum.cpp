@@ -12,6 +12,9 @@
 #include <utility>
 #include <vector>
 
+// Parenthesized REQUIRE expressions avoid LLVM 18 false positives from
+// Catch2 3.4 comparison decomposition (bugprone-chained-comparison).
+
 namespace {
 
 using Word = pauliprop::PauliWord<1>;
@@ -33,33 +36,33 @@ void verify_basic_sum_contract() { // NOLINT(readability-function-cognitive-comp
     const auto word_y = word_from_code(2);
     const auto word_z = word_from_code(3);
 
-    REQUIRE(sum.find(word_x) == 0.0);
-    REQUIRE(sum.snapshot_terms().empty());
+    REQUIRE((sum.find(word_x) == 0.0));
+    REQUIRE((sum.snapshot_terms().empty()));
 
     sum.add(word_x, 1.25);
     sum.add(word_y, -2.0);
     sum.add(word_x, 0.75);
     sum.add(word_z, 4.0);
     sum.add(word_z, -4.0);
-    REQUIRE(sum.find(word_x) == Catch::Approx(2.0));
-    REQUIRE(sum.find(word_y) == Catch::Approx(-2.0));
+    REQUIRE((sum.find(word_x) == Catch::Approx(2.0)));
+    REQUIRE((sum.find(word_y) == Catch::Approx(-2.0)));
     sum.canonicalize();
 
     const auto terms = sum.snapshot_terms();
-    REQUIRE(terms.size() == 2);
-    REQUIRE(std::is_sorted(terms.begin(), terms.end(),
-                           [](const auto& lhs, const auto& rhs) { return lhs.word < rhs.word; }));
-    REQUIRE(sum.find(word_x) == Catch::Approx(2.0));
-    REQUIRE(sum.find(word_y) == Catch::Approx(-2.0));
-    REQUIRE(sum.find(word_z) == 0.0);
+    REQUIRE((terms.size() == 2));
+    REQUIRE((std::is_sorted(terms.begin(), terms.end(),
+                            [](const auto& lhs, const auto& rhs) { return lhs.word < rhs.word; })));
+    REQUIRE((sum.find(word_x) == Catch::Approx(2.0)));
+    REQUIRE((sum.find(word_y) == Catch::Approx(-2.0)));
+    REQUIRE((sum.find(word_z) == 0.0));
 
     sum.erase_if([](const auto& term) { return term.coeff < 0.0; });
-    REQUIRE(sum.snapshot_terms().size() == 1);
-    REQUIRE(sum.find(word_y) == 0.0);
+    REQUIRE((sum.snapshot_terms().size() == 1));
+    REQUIRE((sum.find(word_y) == 0.0));
 
     sum.clear();
-    REQUIRE(sum.snapshot_terms().empty());
-    REQUIRE(sum.find(word_x) == 0.0);
+    REQUIRE((sum.snapshot_terms().empty()));
+    REQUIRE((sum.find(word_x) == 0.0));
 }
 
 template <typename Sum> void verify_random_insertion_order() {
@@ -92,10 +95,10 @@ template <typename Sum> void verify_random_insertion_order() {
 
     const auto lhs_terms = lhs.snapshot_terms();
     const auto rhs_terms = rhs.snapshot_terms();
-    REQUIRE(lhs_terms.size() == rhs_terms.size());
+    REQUIRE((lhs_terms.size() == rhs_terms.size()));
     for (std::size_t index = 0; index < lhs_terms.size(); ++index) {
-        REQUIRE(lhs_terms[index].word == rhs_terms[index].word);
-        REQUIRE(lhs_terms[index].coeff == Catch::Approx(rhs_terms[index].coeff).margin(1e-12));
+        REQUIRE((lhs_terms[index].word == rhs_terms[index].word));
+        REQUIRE((lhs_terms[index].coeff == Catch::Approx(rhs_terms[index].coeff).margin(1e-12)));
     }
 }
 
@@ -116,9 +119,9 @@ template <typename Sum> void verify_merge_before_filter() {
         ++visits;
         return std::abs(term.coeff) < 0.01;
     });
-    REQUIRE(visits == 1);
-    REQUIRE(sum.find(retained) == Catch::Approx(0.012));
-    REQUIRE(sum.find(cancelled) == 0.0);
+    REQUIRE((visits == 1));
+    REQUIRE((sum.find(retained) == Catch::Approx(0.012)));
+    REQUIRE((sum.find(cancelled) == 0.0));
 }
 
 template <typename Sum> void verify_logical_size() {
@@ -128,12 +131,12 @@ template <typename Sum> void verify_logical_size() {
     sum.add(word_from_code(2), 1.0);
     sum.add(word_from_code(2), -1.0);
     sum.add(word_from_code(3), 0.0);
-    REQUIRE(sum.size() == 1);
-    REQUIRE(sum.size() == sum.snapshot_terms().size());
-    REQUIRE(sum.storage_size() >= sum.size());
+    REQUIRE((sum.size() == 1));
+    REQUIRE((sum.size() == sum.snapshot_terms().size()));
+    REQUIRE((sum.storage_size() >= sum.size()));
     sum.canonicalize();
-    REQUIRE(sum.size() == 1);
-    REQUIRE(sum.storage_size() == 1);
+    REQUIRE((sum.size() == 1));
+    REQUIRE((sum.storage_size() == 1));
 }
 
 // Catch2 assertion macro expansion inflates the reported control-flow complexity.
@@ -143,15 +146,15 @@ void verify_wire_dimension() { // NOLINT(readability-function-cognitive-complexi
     const Word first{6};
     const Word incompatible{5};
     sum.add(first, 0.0);
-    REQUIRE(sum.num_wires() == 6);
+    REQUIRE((sum.num_wires() == 6));
     sum.canonicalize();
     REQUIRE_THROWS_AS(sum.add(incompatible, 1.0), std::invalid_argument);
     REQUIRE_THROWS_AS(sum.find(incompatible), std::invalid_argument);
-    REQUIRE(sum.find(first) == 0.0);
+    REQUIRE((sum.find(first) == 0.0));
     sum.clear();
     REQUIRE_FALSE(sum.num_wires().has_value());
     REQUIRE_NOTHROW(sum.add(incompatible, 1.0));
-    REQUIRE(sum.find(incompatible) == 1.0);
+    REQUIRE((sum.find(incompatible) == 1.0));
 }
 
 // Catch2 exception assertions expand into nested try/catch blocks.
@@ -169,15 +172,15 @@ void verify_finite_coefficients() { // NOLINT(readability-function-cognitive-com
         REQUIRE_THROWS_AS(sum.add(other, invalid), std::invalid_argument);
     }
     REQUIRE_THROWS_AS(sum.add(word, std::numeric_limits<double>::max()), std::overflow_error);
-    REQUIRE(sum.find(word) == std::numeric_limits<double>::max());
-    REQUIRE(sum.find(other) == 0.0);
+    REQUIRE((sum.find(word) == std::numeric_limits<double>::max()));
+    REQUIRE((sum.find(other) == 0.0));
     sum.canonicalize();
-    REQUIRE(sum.size() == 1);
+    REQUIRE((sum.size() == 1));
 
     sum.clear();
     sum.add(word, -std::numeric_limits<double>::max());
     REQUIRE_THROWS_AS(sum.add(word, -std::numeric_limits<double>::max()), std::overflow_error);
-    REQUIRE(sum.find(word) == -std::numeric_limits<double>::max());
+    REQUIRE((sum.find(word) == -std::numeric_limits<double>::max()));
 
     Sum empty;
     REQUIRE_THROWS_AS(empty.add(Word{5}, std::numeric_limits<double>::infinity()),
@@ -202,15 +205,15 @@ void verify_traversal() { // NOLINT(readability-function-cognitive-complexity)
         std::size_t visited = 0;
         sum.for_each_term([&](const auto& key, double coeff) {
             ++visited;
-            REQUIRE(key == word);
-            REQUIRE(coeff == 1.0);
+            REQUIRE((key == word));
+            REQUIRE((coeff == 1.0));
         });
-        REQUIRE(visited == 1);
+        REQUIRE((visited == 1));
     }
     sum.clear();
-    REQUIRE(snapshot.size() == 1);
-    REQUIRE(snapshot.front().word == word);
-    REQUIRE(snapshot.front().coeff == 1.0);
+    REQUIRE((snapshot.size() == 1));
+    REQUIRE((snapshot.front().word == word));
+    REQUIRE((snapshot.front().coeff == 1.0));
 }
 
 template <std::size_t Limbs> pauliprop::PauliWord<Limbs> wide_word_from_code(std::uint32_t code) {
@@ -231,16 +234,16 @@ void compare_backends(const std::vector<std::pair<WordType, double>>& contributi
         hash.add(word, coeff);
         sorted.add(word, coeff);
     }
-    REQUIRE(hash.size() == sorted.size());
+    REQUIRE((hash.size() == sorted.size()));
     hash.canonicalize();
     sorted.canonicalize();
     const auto hash_terms = hash.snapshot_terms();
     const auto sorted_terms = sorted.snapshot_terms();
-    REQUIRE(hash_terms.size() == sorted_terms.size());
+    REQUIRE((hash_terms.size() == sorted_terms.size()));
     for (std::size_t index = 0; index < hash_terms.size(); ++index) {
         CAPTURE(index, hash_terms[index].word.to_string());
-        REQUIRE(hash_terms[index].word == sorted_terms[index].word);
-        REQUIRE(hash_terms[index].coeff == sorted_terms[index].coeff);
+        REQUIRE((hash_terms[index].word == sorted_terms[index].word));
+        REQUIRE((hash_terms[index].coeff == sorted_terms[index].coeff));
     }
 }
 
@@ -297,7 +300,7 @@ template <typename Sum> void verify_decimal_reference() {
     for (const auto& [word, reference_sum] : reference) {
         const auto expected = reference_sum.value();
         CAPTURE(word.to_string(), expected);
-        REQUIRE(std::abs(static_cast<long double>(sum.find(word)) - expected) <= 1e-12L);
+        REQUIRE((std::abs(static_cast<long double>(sum.find(word)) - expected) <= 1e-12L));
     }
 }
 

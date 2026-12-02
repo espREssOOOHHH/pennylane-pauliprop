@@ -14,6 +14,9 @@
 #include <unordered_set>
 #include <vector>
 
+// Parenthesized REQUIRE expressions avoid LLVM 18 false positives from
+// Catch2 3.4 comparison decomposition (bugprone-chained-comparison).
+
 namespace {
 
 using Complex = std::complex<double>;
@@ -82,22 +85,22 @@ void verify_width(std::uint32_t width) { // NOLINT(readability-function-cognitiv
     using namespace pauliprop;
     PauliWord<Limbs> word{width};
     word.set(width - 1, Pauli::Y);
-    REQUIRE(word.at(width - 1) == Pauli::Y);
-    REQUIRE(word.weight() == 1);
+    REQUIRE((word.at(width - 1) == Pauli::Y));
+    REQUIRE((word.weight() == 1));
     for (std::size_t limb = 0; limb < Limbs; ++limb) {
         const auto first_wire = static_cast<std::uint32_t>(limb * 64);
         if (width <= first_wire) {
-            REQUIRE(word.x_masks()[limb] == 0);
-            REQUIRE(word.z_masks()[limb] == 0);
+            REQUIRE((word.x_masks()[limb] == 0));
+            REQUIRE((word.z_masks()[limb] == 0));
         } else if (width - first_wire < 64) {
             const auto valid_mask = (std::uint64_t{1} << (width - first_wire)) - 1;
-            REQUIRE((word.x_masks()[limb] & ~valid_mask) == 0);
-            REQUIRE((word.z_masks()[limb] & ~valid_mask) == 0);
+            REQUIRE(((word.x_masks()[limb] & ~valid_mask) == 0));
+            REQUIRE(((word.z_masks()[limb] & ~valid_mask) == 0));
         }
     }
 
     for (std::uint32_t wire = 0; wire < width - 1; ++wire) {
-        REQUIRE(word.at(wire) == Pauli::I);
+        REQUIRE((word.at(wire) == Pauli::I));
     }
     for (std::uint32_t wire = width; wire < Limbs * 64; ++wire) {
         REQUIRE_THROWS_AS(word.at(wire), std::out_of_range);
@@ -164,13 +167,13 @@ void verify_random_oracle(std::uint32_t wires) {
         CAPTURE(seed, Limbs, sample, wires, lhs_string, rhs_string);
         const auto expected = oracle_product(lhs_string, rhs_string);
         const auto product = multiply(lhs, rhs);
-        REQUIRE(product.word.to_string() == expected.word);
-        REQUIRE(static_cast<unsigned>(product.phase) == expected.phase);
-        REQUIRE(commutes(lhs, rhs) == oracle_commutes(lhs_string, rhs_string));
-        REQUIRE(lhs.weight() == std::count_if(lhs_string.begin(), lhs_string.end(),
-                                              [](char pauli) { return pauli != 'I'; }));
-        REQUIRE(rhs.weight() == std::count_if(rhs_string.begin(), rhs_string.end(),
-                                              [](char pauli) { return pauli != 'I'; }));
+        REQUIRE((product.word.to_string() == expected.word));
+        REQUIRE((static_cast<unsigned>(product.phase) == expected.phase));
+        REQUIRE((commutes(lhs, rhs) == oracle_commutes(lhs_string, rhs_string)));
+        REQUIRE((lhs.weight() == std::count_if(lhs_string.begin(), lhs_string.end(),
+                                               [](char pauli) { return pauli != 'I'; })));
+        REQUIRE((rhs.weight() == std::count_if(rhs_string.begin(), rhs_string.end(),
+                                               [](char pauli) { return pauli != 'I'; })));
     }
 }
 
@@ -193,28 +196,28 @@ void verify_boundary_algebra(std::uint32_t lower_wire) {
     expected[lower_wire] = 'Z';
     expected[upper_wire] = 'Z';
     const auto product = multiply(lhs, rhs);
-    REQUIRE(product.word.to_string() == expected);
-    REQUIRE(product.phase == Phase::Minus);
-    REQUIRE(commutes(lhs, rhs));
-    REQUIRE(lhs.weight() == 2);
-    REQUIRE(product.word.weight() == 2);
+    REQUIRE((product.word.to_string() == expected));
+    REQUIRE((product.phase == Phase::Minus));
+    REQUIRE((commutes(lhs, rhs)));
+    REQUIRE((lhs.weight() == 2));
+    REQUIRE((product.word.weight() == 2));
 
     const auto round_trip = Word::from_string(lhs.to_string());
-    REQUIRE(round_trip == lhs);
+    REQUIRE((round_trip == lhs));
     REQUIRE_FALSE(round_trip < lhs);
     REQUIRE_FALSE(lhs < round_trip);
-    REQUIRE(PauliWordHash<Word>{}(round_trip) == PauliWordHash<Word>{}(lhs));
-    REQUIRE(lhs != rhs);
-    REQUIRE((lhs < rhs) != (rhs < lhs));
+    REQUIRE((PauliWordHash<Word>{}(round_trip) == PauliWordHash<Word>{}(lhs)));
+    REQUIRE((lhs != rhs));
+    REQUIRE(((lhs < rhs) != (rhs < lhs)));
     const std::unordered_set<Word, PauliWordHash<Word>> words{lhs, rhs, round_trip};
-    REQUIRE(words.size() == 2);
-    REQUIRE(words.contains(lhs));
-    REQUIRE(words.contains(rhs));
+    REQUIRE((words.size() == 2));
+    REQUIRE((words.contains(lhs)));
+    REQUIRE((words.contains(rhs)));
 
     rhs.set(upper_wire, Pauli::I);
     REQUIRE_FALSE(commutes(lhs, rhs));
-    REQUIRE(static_cast<unsigned>(multiply(lhs, rhs).phase) ==
-            oracle_product(lhs.to_string(), rhs.to_string()).phase);
+    REQUIRE((static_cast<unsigned>(multiply(lhs, rhs).phase) ==
+             oracle_product(lhs.to_string(), rhs.to_string()).phase));
 }
 
 } // namespace
@@ -234,10 +237,10 @@ TEST_CASE("Single-wire Pauli products preserve all sixteen matrix products", "[T
 
             for (std::size_t row = 0; row < 2; ++row) {
                 for (std::size_t column = 0; column < 2; ++column) {
-                    REQUIRE(encoded[row][column].real() ==
-                            Catch::Approx(expected[row][column].real()));
-                    REQUIRE(encoded[row][column].imag() ==
-                            Catch::Approx(expected[row][column].imag()));
+                    REQUIRE((encoded[row][column].real() ==
+                             Catch::Approx(expected[row][column].real())));
+                    REQUIRE((encoded[row][column].imag() ==
+                             Catch::Approx(expected[row][column].imag())));
                 }
             }
         }
@@ -276,8 +279,8 @@ TEST_CASE("Random Pauli products retain phase associativity", "[T02]") {
             const auto right_phase = (static_cast<unsigned>(middle_rhs.phase) +
                                       static_cast<unsigned>(right_associated.phase)) %
                                      4;
-            REQUIRE(left_associated.word == right_associated.word);
-            REQUIRE(left_phase == right_phase);
+            REQUIRE((left_associated.word == right_associated.word));
+            REQUIRE((left_phase == right_phase));
         }
     }
 }
@@ -333,7 +336,7 @@ TEST_CASE("Invalid Pauli updates preserve the original word", "[T01]") {
     auto word = pauliprop::PauliWord<1>::from_string("XYZ");
     const auto original = word;
     REQUIRE_THROWS_AS(word.set(1, static_cast<pauliprop::Pauli>(255)), std::invalid_argument);
-    REQUIRE(word == original);
+    REQUIRE((word == original));
 }
 
 TEST_CASE("Pauli strings and arbitrary wire labels round trip without endian assumptions",
@@ -345,9 +348,9 @@ TEST_CASE("Pauli strings and arbitrary wire labels round trip without endian ass
     source.set(source_map.index_of("readout"), Pauli::Y);
     source.set(source_map.index_of("ancilla"), Pauli::Z);
 
-    REQUIRE(source.to_string() == "XYZ");
+    REQUIRE((source.to_string() == "XYZ"));
     const auto parsed = PauliWord<1>::from_string(source.to_string());
-    REQUIRE(parsed == source);
+    REQUIRE((parsed == source));
     REQUIRE_THROWS_AS(PauliWord<1>::from_string(std::string(65, 'I')), std::invalid_argument);
     REQUIRE_THROWS_AS(PauliWord<1>::from_string("IXAZ"), std::invalid_argument);
 
@@ -356,11 +359,11 @@ TEST_CASE("Pauli strings and arbitrary wire labels round trip without endian ass
     for (std::uint32_t source_wire = 0; source_wire < source_map.size(); ++source_wire) {
         remapped.set(target_map.index_of(source_map.label_at(source_wire)), source.at(source_wire));
     }
-    REQUIRE(remapped.to_string() == "ZXY");
+    REQUIRE((remapped.to_string() == "ZXY"));
 
     const WireMap<int> sparse_integer_labels{{4, 17, 103}};
-    REQUIRE(sparse_integer_labels.index_of(17) == 1);
-    REQUIRE(sparse_integer_labels.label_at(2) == 103);
+    REQUIRE((sparse_integer_labels.index_of(17) == 1));
+    REQUIRE((sparse_integer_labels.label_at(2) == 103));
     REQUIRE_THROWS_AS(sparse_integer_labels.index_of(18), std::out_of_range);
 }
 // NOLINTEND(readability-function-cognitive-complexity)
