@@ -17,7 +17,7 @@
 
 ## 最新验证
 
-当前代码修订基线 `855f26b6df4ad268d49cb50c33a05dfa5ae5412d26b58c8817b0d4a64aa3e236`，第三轮整改在当前工作区完成；源码提交后记录唯一被测 commit。环境：macOS 27.2.1 arm64；Homebrew LLVM 23.1.6（完整检查）、Apple Clang 21.0.0（独立 core/sanitizer）、CMake 4.5.1、Ninja 1.13.2、Catch2 3.16.1、Python 3.13.18、uv 0.11.24、PennyLane 0.45.1。
+本轮被测源码提交为 `e80572d`；完整质量检查在提交前同内容工作区执行，提交后源码未修改。环境：macOS 27.2.1 arm64；Homebrew LLVM 23.1.6（完整检查）、Apple Clang 21.0.0（独立 core/sanitizer）、CMake 4.5.1、Ninja 1.13.2、Catch2 3.16.1、Python 3.13.18、uv 0.11.24、PennyLane 0.45.1。
 
 | 检查 | 本轮结果 |
 |---|---|
