@@ -21,6 +21,7 @@ _CLIFFORD = {
 }
 _ROTATIONS = {"RX", "RY", "RZ"}
 _NOOPS = {"Identity", "GlobalPhase"}
+_DECOMPOSE = {"Rot", "PhaseShift", "T", "Adjoint(T)", "SX", "Adjoint(SX)"}
 
 
 class PauliPropagationDevice(Device):
@@ -63,6 +64,18 @@ class PauliPropagationDevice(Device):
     def supports_vjp(self, execution_config=None, circuit=None):
         return False
 
+    def _expand_operation(self, operation, depth=0):
+        if operation.name in _CLIFFORD | _ROTATIONS | _NOOPS:
+            return [operation]
+        if operation.name not in _DECOMPOSE or depth >= 8:
+            raise ValueError(f"Unsupported operation: {operation.name}")
+        expanded = []
+        for part in operation.decomposition():
+            expanded.extend(self._expand_operation(part, depth + 1))
+            if len(expanded) > 1024:
+                raise ValueError("Operation decomposition exceeds the gate limit")
+        return expanded
+
     def _serialize(self, tape):
         if tape.shots:
             raise ValueError("Finite shots are not supported")
@@ -85,15 +98,16 @@ class PauliPropagationDevice(Device):
                     wire_map[wire] for wire, bit in zip(operation.wires, bits, strict=True) if bit
                 ]
                 continue
-            if operation.name not in _CLIFFORD | _ROTATIONS | _NOOPS:
-                raise ValueError(f"Unsupported operation: {operation.name}")
-            mapped = [wire_map[wire] for wire in operation.wires]
-            angle = 0.0
-            if operation.name in _ROTATIONS:
-                angle = float(operation.parameters[0])
-                if not math.isfinite(angle):
-                    raise ValueError("Rotation angle must be finite")
-            gates.append((operation.name, mapped, angle))
+            for part in self._expand_operation(operation):
+                mapped = [wire_map[wire] for wire in part.wires]
+                angle = 0.0
+                if part.name in _ROTATIONS:
+                    angle = float(part.parameters[0])
+                    if not math.isfinite(angle):
+                        raise ValueError("Rotation angle must be finite")
+                gates.append((part.name, mapped, angle))
+                if len(gates) > 4096:
+                    raise ValueError("Circuit exceeds the serialized gate limit")
         observables = []
         for measurement in tape.measurements:
             if not isinstance(measurement, qml.measurements.ExpectationMP):

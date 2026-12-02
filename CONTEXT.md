@@ -8,7 +8,7 @@
 |---|---|---|
 | M0–M1 | 已完成 | T01–T06；代数、存储、Julia 参考环境、工具链 |
 | M2 | 已验收并合入 develop | T07–T15 的 C++ 部分；完整 JSON 驱动逐门及全电路 oracle、多种子差分、基础 benchmark；Linux/macOS quality 与 Linux ASan/UBSan 远端 CI 通过 |
-| M3 | 开发中：首个 analytic Device 执行切片已接 C++ 核心 | T09 的基础 `default.qubit` 对照、T15 的显式拒绝、多测量/BasisState、精确梯度 transform 与有损 finite-diff 策略已有 Python 测试；分解、完整 preprocess、更多门/observable、广播、VQE 与完整 T16–T20 仍待完成 |
+| M3 | 开发中：首个 analytic Device 执行切片已接 C++ 核心 | T09 的基础 `default.qubit` 对照、T15 的显式拒绝、多测量/BasisState、精确梯度 transform 与有损 finite-diff 策略已有 Python 测试；Rot/PhaseShift/T/SX 的受限分解与深度/门数限制已加入；完整 preprocess、更多门/observable、广播、VQE 与完整 T16–T20 仍待完成 |
 | M4 | 未开始 | T21–T31 原生一阶微分；目前没有 native Jacobian/JVP/VJP |
 | M5 | 未开始 | T32–T34；Sorted 事务式 bulk builder、复用缓冲、窄字宽派发、完整 workspace 预算、仅 expectation 的结果路径 |
 | M6 | 未开始 | T35–T36 发布、wheel/许可/平台矩阵 |
@@ -22,7 +22,7 @@ M2 被测源码提交为 `e80572d`；完整质量检查在提交前同内容工�
 | 检查 | 本轮结果 |
 |---|---|
 | `cmake --preset core-test && cmake --build --preset core-test && ctest --preset core-test` | 42/42，通过（工作区） |
-| `source scripts/dev-env.sh && ./scripts/check.sh` | 通过：42/42 CTest、22/22 pytest、Ruff、clang-format、clang-tidy、Release benchmark build/smoke |
+| `source scripts/dev-env.sh && ./scripts/check.sh` | 通过：42/42 CTest、23/23 pytest、Ruff、clang-format、clang-tidy、Release benchmark build/smoke |
 | `./scripts/check-core.sh core-test-sanitized` | 42/42，通过；无 sanitizer 报告 |
 | Release benchmark build/smoke + fixture generator lint/drift | 通过；脚本与 benchmark 纳入格式和静态检查，生成数据与 JSON 一致 |
 | M2 [CI 46822290193](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46822290193) | `18d9986` 的 Linux x86_64/macOS arm64 quality 与 Linux ASan/UBSan 三项成功 |

@@ -75,9 +75,23 @@ def test_real_pauli_sum_and_shared_parameter_match_default_qubit():
     assert qml.QNode(circuit, ours)(0.31) == pytest.approx(expected)
 
 
+def test_rot_decomposition_matches_default_qubit():
+    ours = qml.device("pauliprop.cpu", wires=1)
+    reference = qml.device("default.qubit", wires=1)
+
+    def circuit(theta):
+        qml.Rot(theta, 0.2, -0.3, wires=0)
+        qml.PhaseShift(0.1, wires=0)
+        return qml.expval(qml.Z(0))
+
+    assert qml.QNode(circuit, ours)(0.4) == pytest.approx(qml.QNode(circuit, reference)(0.4))
+
+
 def test_unsupported_operation_is_explicit():
     device = qml.device("pauliprop.cpu", wires=1)
-    tape = qml.tape.QuantumScript([qml.Rot(0.1, 0.2, 0.3, wires=0)], [qml.expval(qml.Z(0))])
+    tape = qml.tape.QuantumScript(
+        [qml.QubitUnitary([[0, 1], [1, 0]], wires=0)], [qml.expval(qml.Z(0))]
+    )
     with pytest.raises(ValueError, match="Unsupported operation"):
         device.execute(tape)
 
