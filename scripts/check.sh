@@ -10,6 +10,7 @@ fi
 uv sync --locked --group dev --reinstall-package pennylane-pauliprop
 uv run --no-sync ruff check python tests
 uv run --no-sync ruff format --check python tests
+python3 scripts/generate_julia_fixture.py --check
 
 rg --files cpp -g '*.cpp' -g '*.hpp' -g '*.h' | xargs clang-format --dry-run --Werror
 

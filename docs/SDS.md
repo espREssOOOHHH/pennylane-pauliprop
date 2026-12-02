@@ -213,7 +213,7 @@ propagate(circuit, observable, options):
     return overlap(a, circuit.initial_bits), a, diagnostics
 ```
 
-PauliRotation 分支最多产生两项；Clifford 为带符号的置换，一项进一项出。rotation kernel 预计算 sin/cos；Clifford 使用小型局部 lookup table 作为正确性参考，再换成 bitwise kernel。CNOT/CY/CZ/SWAP 必须测试所有两 wire Pauli 组合（16 种）。GlobalPhase 无操作；Identity 无操作。
+PauliRotation 分支最多产生两项；Clifford 为带符号的置换，一项进一项出。rotation kernel 预计算 sin/cos；Clifford 使用小型局部 lookup table 作为正确性参考，再换成 bitwise kernel。CNOT/CY/CZ/SWAP 必须测试所有两 wire Pauli 组合（16 种）。GlobalPhase 与 Identity 不触发传播或截断；零角度及全 I 生成元的 PauliRotation 仍占一个序列化门步骤，执行 merge/truncate。近似结果因此依赖门的序列化日程；零角度可训练门在 M4 微分 IR 中不得删除。
 
 ### 6.2 门支持表
 
@@ -229,7 +229,7 @@ PauliRotation 分支最多产生两项；Clifford 为带符号的置换，一项
 
 每个门之后，先 merge 再截断。P0 按 `abs(c)<epsilon` 且 epsilon>0 删除，weight 超过 max_weight 删除。恰好等于阈值保留；weight 等于上限保留。阈值为 0、max_weight=None 即无损模式。初始 observable 不主动截断（零门电路需得到原期望值）；该决策若与 Julia 某些路径不同，基准须注明。
 
-`ResourceLimits.max_terms` 是硬资源上限，超过即抛异常，不等同于 top-K 截断。候选生成可能临时达到 2× term count，内存预算应包含候选、当前项、排序、梯度与线程工作区；先检查整数溢出及预算。top-K 为 P1，有明确 tie-breaker 才能引入。
+M2 的 `max_terms` 限制初始 canonical 非零词数及每门非零 pre-merge 候选数；初始重复贡献可在归并前超过此数，并不受物理分配上限保护。`max_input_contributions` 单独限制原始 observable 贡献数，含重复及相消项；零值禁止任何原始贡献。传播在构建初始 sum 前检查贡献数和字节乘法溢出，门展开在候选分配前检查 `max_terms`。`max_workspace_bytes` 的真实全工作区计量留待 M5，M2 对任何设置显式拒绝；不得称其已生效。未来内存预算须包含当前项、快照、候选、排序、梯度与线程工作区。top-K 为 P1，有明确 tie-breaker 才能引入。
 
 误差诊断：每步去掉的系数向量 d_t，在酉传播下 `|f-f̃| ≤ Σ_t ||d_t||_1`（使用 Pauli 算符范数为 1 和酉共轭保持范数；不含浮点误差）。记录 `discarded_l1`、`discarded_l2_squared`（统计而非普适误差界）、`peak_terms`、`generated_terms`、`merged_terms`、`discarded_terms`。该界只针对期望值，不提供梯度误差保证。不要为获得看似物理的输出而 clamp expectation 到 [-1,1]；近似可能违反原算符谱界，应如实返回并提供诊断。
 
@@ -457,7 +457,7 @@ pennylane-pauliprop/
 └── .github/workflows/
 ```
 
-CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module）、`pauliprop_tests`、`pauliprop_bench`。构建开关：`PAULIPROP_BUILD_PYTHON`, `PAULIPROP_BUILD_TESTS`, `PAULIPROP_ENABLE_OPENMP`, `PAULIPROP_ENABLE_SANITIZERS`；benchmark 目标/开关在 M2 基线工作中添加。Catch2、Google Benchmark 仅为开发依赖；第三方依赖锁定版本并记录许可。Python 版本及平台矩阵在 M0 根据 PennyLane 和 nanobind 实际支持确定，目标为 Linux x86_64/macOS arm64，Windows 与其他架构至少完成可行性检查，未通过 CI 的平台不得标为支持。默认 wheel 不要求 Julia 或网络下载运行时；安装后在干净环境验证 import 和插件发现。
+CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module）、`pauliprop_tests`、`pauliprop_bench`。构建开关：`PAULIPROP_BUILD_PYTHON`, `PAULIPROP_BUILD_TESTS`, `PAULIPROP_ENABLE_OPENMP`, `PAULIPROP_ENABLE_SANITIZERS`；M2 基础 benchmark 目标 `pauliprop_bench` 由 `PAULIPROP_BUILD_BENCHMARKS` 控制。Catch2、Google Benchmark 仅为开发依赖；第三方依赖锁定版本并记录许可。Python 版本及平台矩阵在 M0 根据 PennyLane 和 nanobind 实际支持确定，目标为 Linux x86_64/macOS arm64，Windows 与其他架构至少完成可行性检查，未通过 CI 的平台不得标为支持。默认 wheel 不要求 Julia 或网络下载运行时；安装后在干净环境验证 import 和插件发现。
 
 ## 11. 测试计划与验收矩阵
 
@@ -527,7 +527,7 @@ P0 性能验收：至少完成单线程和多线程报告；C++ 核心与 Python
 |---|---|---|---|
 | M0 | 仓库、工具链、依赖锁、上游 fixture 脚本、ADR | 核心库/Python 扩展能独立编译；上游许可和版本核查 | 3–5 天 |
 | M1 | Pauli Algebra、Hash/Vector 容器 | T01–T06；ASan/UBSan；相位 convention 冻结 | 1–2 周 |
-| M2 | exact/approx propagation、统计、初态/observable | T07–T15；Julia oracle 对照；基础 benchmark | 2–3 周 |
+| M2 | exact/approx 原生 C++ propagation、统计、初态/observable | T07–T15 的原生部分；Julia 逐门 oracle 对照；基础 benchmark。T09 的 default.qubit 端到端对照及 T15 的 Python 拒绝验收在 M3 | 2–3 周 |
 | M3 | Device 插件、serializer、preprocess、PennyLane transforms | T16–T20；完整 QNode + VQE 示例 | 1–2 周 |
 | M4a | Forward AD 与 Cached Reverse，JVP/Jacobian/VJP | T21–T25、T29–T31；结构 support 证明及测试 | 2–3 周 |
 | M4b | Rewind 近似梯度、诊断、上游对照 | T26–T28；论文与固定源码审查；不混淆梯度语义 | 1–2 周 |

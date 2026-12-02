@@ -86,8 +86,12 @@ struct Circuit {
 struct PropagationOptions {
     Scalar min_abs_coeff = 0.0;
     std::optional<std::uint32_t> max_weight;
-    // Hard cap on logical input terms and nonzero pre-merge candidates per gate.
+    // Canonical initial terms and nonzero pre-merge candidates per gate.
     std::optional<std::size_t> max_terms;
+    // Raw observable entries, including duplicates and cancelling contributions.
+    std::optional<std::size_t> max_input_contributions;
+    // Reserved for a future bounded-workspace engine; any value is rejected.
+    std::optional<std::size_t> max_workspace_bytes;
 };
 
 struct PropagationStats {
@@ -124,9 +128,19 @@ namespace propagation_detail {
     return lhs + rhs;
 }
 
+[[nodiscard]] inline std::size_t checked_byte_size(std::size_t count, std::size_t item_size) {
+    if (item_size != 0 && count > std::numeric_limits<std::size_t>::max() / item_size) {
+        throw ResourceLimitError("Propagation workspace byte count overflowed");
+    }
+    return count * item_size;
+}
+
 inline void validate_options(const PropagationOptions& options) {
     if (!std::isfinite(options.min_abs_coeff) || options.min_abs_coeff < 0.0) {
         throw std::invalid_argument("min_abs_coeff must be finite and non-negative");
+    }
+    if (options.max_workspace_bytes) {
+        throw std::invalid_argument("max_workspace_bytes is not implemented");
     }
 }
 
@@ -148,6 +162,18 @@ inline void validate_operation(const Operation& operation, std::uint32_t num_wir
             }
         },
         operation);
+}
+
+inline void validate_circuit(const Circuit& circuit, const PropagationOptions& options) {
+    if (circuit.num_wires == 0 || circuit.num_wires > PropagationWord::capacity ||
+        circuit.initial_state.num_wires() != circuit.num_wires) {
+        throw std::invalid_argument(
+            "Circuit and initial-state wire counts must match and be valid");
+    }
+    validate_options(options);
+    for (const auto& operation : circuit.gates) {
+        validate_operation(operation, circuit.num_wires);
+    }
 }
 
 [[nodiscard]] inline bool is_noop(const Operation& operation) noexcept {
@@ -280,19 +306,17 @@ void truncate(Sum& sum, const PropagationOptions& options, PropagationStats& sta
 
 } // namespace propagation_detail
 
-template <typename Sum = SortedPauliSum<PropagationWord>>
+// Hash is the temporary default until the sorted backend has a bulk builder.
+template <typename Sum = HashPauliSum<PropagationWord>>
 [[nodiscard]] PropagationResult propagate(const Circuit& circuit,
                                           std::span<const Term<PropagationWord>> observable,
                                           const PropagationOptions& options = {}) {
-    if (circuit.num_wires == 0 || circuit.num_wires > PropagationWord::capacity ||
-        circuit.initial_state.num_wires() != circuit.num_wires) {
-        throw std::invalid_argument(
-            "Circuit and initial-state wire counts must match and be valid");
+    propagation_detail::validate_circuit(circuit, options);
+    if (options.max_input_contributions && observable.size() > *options.max_input_contributions) {
+        throw ResourceLimitError("Observable exceeded max_input_contributions");
     }
-    propagation_detail::validate_options(options);
-    for (const auto& operation : circuit.gates) {
-        propagation_detail::validate_operation(operation, circuit.num_wires);
-    }
+    static_cast<void>(
+        propagation_detail::checked_byte_size(observable.size(), sizeof(Term<PropagationWord>)));
 
     Sum current;
     for (const auto& item : observable) {
@@ -342,11 +366,12 @@ template <typename Sum = SortedPauliSum<PropagationWord>>
     return {std::move(terms), expectation, stats};
 }
 
-template <typename Sum = SortedPauliSum<PropagationWord>>
+template <typename Sum = HashPauliSum<PropagationWord>>
 [[nodiscard]] std::vector<PropagationResult>
 propagate_observables(const Circuit& circuit,
                       std::span<const std::vector<Term<PropagationWord>>> observables,
                       const PropagationOptions& options = {}) {
+    propagation_detail::validate_circuit(circuit, options);
     std::vector<PropagationResult> results;
     results.reserve(observables.size());
     for (const auto& observable : observables) {

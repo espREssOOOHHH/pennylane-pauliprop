@@ -439,7 +439,7 @@ TEST_CASE("Weight filtering and the expectation error bound are explicit", "[T11
             },
         },
     };
-    const Observable observable{term("II", 1.0), term("XI", 0.4), term("XX", 0.3)};
+    const Observable observable{term("II", 1.0), term("XI", 0.4), term("XX", 0.3), term("XZ", 0.2)};
     const auto exact = propagate(circuit, observable);
     PropagationOptions options;
     options.max_weight = 1;
@@ -447,6 +447,7 @@ TEST_CASE("Weight filtering and the expectation error bound are explicit", "[T11
 
     REQUIRE((approximate.stats.discarded_terms > 0));
     REQUIRE((approximate.expectation == Catch::Approx(1.4)));
+    REQUIRE((std::abs(exact.expectation - approximate.expectation) > 0.0));
     require_term(approximate, "ZI", 0.4);
     REQUIRE((std::abs(exact.expectation - approximate.expectation) <=
              approximate.stats.discarded_l1 + 1e-12));
@@ -525,6 +526,8 @@ TEST_CASE("Computational basis overlap handles subsets, parity, and X/Y zeros", 
     REQUIRE((result.expectation == Catch::Approx(0.7)));
 }
 
+// Catch2 assertion macro expansion inflates the reported complexity.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("Hamiltonian terms and multiple measurements propagate independently", "[T14][T15]") {
     const Circuit circuit{
         2,
@@ -549,6 +552,36 @@ TEST_CASE("Hamiltonian terms and multiple measurements propagate independently",
     REQUIRE((results.size() == observables.size()));
     REQUIRE((results[0].expectation == Catch::Approx(0.5 + std::cos(0.3))));
     REQUIRE(terms_differ(results[1].terms, results[2].terms));
+    for (std::size_t index = 0; index < observables.size(); ++index) {
+        const auto separate = propagate(circuit, observables[index], options);
+        REQUIRE((results[index].expectation == Catch::Approx(separate.expectation).margin(1e-12)));
+        REQUIRE((!terms_differ(results[index].terms, separate.terms)));
+    }
+
+    const Circuit preserve_z{
+        1,
+        BasisState::zero(1),
+        {
+            CliffordOperation{
+                CliffordGate::Z,
+                {0},
+            },
+        },
+    };
+    const std::array<Observable, 2> small{
+        Observable{
+            term("Z", 0.006),
+        },
+        Observable{
+            term("Z", 0.006),
+        },
+    };
+    PropagationOptions small_options;
+    small_options.min_abs_coeff = 0.01;
+    const auto independent = propagate_observables(preserve_z, small, small_options);
+    REQUIRE((independent[0].terms.empty()));
+    REQUIRE((independent[1].terms.empty()));
+    REQUIRE((propagate(preserve_z, Observable{term("Z", 0.012)}, small_options).terms.size() == 1));
 }
 
 TEST_CASE("Basis state and circuit dimensions are validated", "[T12][T13]") {
@@ -558,4 +591,142 @@ TEST_CASE("Basis state and circuit dimensions are validated", "[T12][T13]") {
     REQUIRE_THROWS_AS(BasisState::from_one_wires(3, outside), std::out_of_range);
     const Circuit wrong_state{2, BasisState::zero(3), {}};
     REQUIRE_THROWS_AS(propagate(wrong_state, Observable{term("ZI", 1.0)}), std::invalid_argument);
+}
+
+TEST_CASE("Empty measurement batches validate the circuit and options", "[T12][T15]") {
+    const Circuit valid{2, BasisState::zero(2), {}};
+    const std::vector<Observable> empty;
+    REQUIRE((propagate_observables(valid, empty).empty()));
+    const Circuit invalid{2, BasisState::zero(1), {}};
+    REQUIRE_THROWS_AS(propagate_observables(invalid, empty), std::invalid_argument);
+    PropagationOptions options;
+    options.min_abs_coeff = -1.0;
+    REQUIRE_THROWS_AS(propagate_observables(valid, empty, options), std::invalid_argument);
+}
+
+TEST_CASE("Resource caps distinguish contributions from canonical terms", "[T12]") {
+    const Circuit circuit{1, BasisState::zero(1), {}};
+    PropagationOptions options;
+    options.max_terms = 1;
+    const Observable duplicates{term("X", 1.0), term("Z", 1.0), term("Z", -1.0)};
+    REQUIRE((propagate(circuit, duplicates, options).terms.size() == 1));
+    options.max_input_contributions = 2;
+    REQUIRE_THROWS_AS(propagate(circuit, duplicates, options), ResourceLimitError);
+    options.max_input_contributions = 3;
+    REQUIRE((propagate(circuit, duplicates, options).terms.size() == 1));
+    options.max_input_contributions = 0;
+    REQUIRE_THROWS_AS(propagate(circuit, duplicates, options), ResourceLimitError);
+    options.max_workspace_bytes = 1;
+    REQUIRE_THROWS_AS(propagate(circuit, duplicates, options), std::invalid_argument);
+    REQUIRE_THROWS_AS(
+        propagation_detail::checked_byte_size(std::numeric_limits<std::size_t>::max(), 2),
+        ResourceLimitError);
+}
+
+TEST_CASE("Serialized no-ops skip truncation but zero rotations apply it", "[T11]") {
+    PropagationOptions options;
+    options.min_abs_coeff = 0.1;
+    const Observable observable{term("Z", 0.05)};
+    const Circuit noops{1, BasisState::zero(1), {IdentityOperation{}, GlobalPhaseOperation{}}};
+    REQUIRE((propagate(noops, observable, options).terms.size() == 1));
+    const Circuit zero_rotation{
+        1,
+        BasisState::zero(1),
+        {
+            PauliRotationOperation{Word::from_string("X"), 0.0},
+        },
+    };
+    REQUIRE((propagate(zero_rotation, observable, options).terms.empty()));
+    const Circuit identity_rotation{
+        1,
+        BasisState::zero(1),
+        {
+            PauliRotationOperation{Word::from_string("I"), 0.4},
+        },
+    };
+    REQUIRE((propagate(identity_rotation, observable, options).terms.empty()));
+}
+
+struct JuliaStep {
+    std::size_t gate_index;
+    Observable merged;
+    std::vector<bool> mask;
+    Observable retained;
+    Scalar expectation;
+};
+struct JuliaCase {
+    Scalar threshold;
+    std::vector<JuliaStep> steps;
+};
+
+void require_terms_close(const Observable& actual, const Observable& expected) {
+    REQUIRE((actual.size() == expected.size()));
+    for (const auto& item : expected) {
+        CAPTURE(item.word.to_string());
+        REQUIRE((coefficient_of(actual, item.word.to_string()) ==
+                 Catch::Approx(item.coeff).margin(1e-12)));
+    }
+}
+
+// Catch2 assertions inside the fixture loops inflate the reported complexity.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("Checked-in Julia JSON drives every reverse propagation step", "[T09][T10][T11]") {
+#include "generated/julia_propagation.inc"
+    const auto full = fixture_circuit();
+    for (const auto& fixture : julia_cases) {
+        for (const auto backend : {0, 1}) {
+            auto current = fixture_observable();
+            for (const auto& step : fixture.steps) {
+                CAPTURE(fixture.threshold, backend, step.gate_index);
+                const Circuit one_gate{2, BasisState::zero(2), {full.gates[step.gate_index]}};
+                const auto merged = backend == 0
+                                        ? propagate<HashPauliSum<Word>>(one_gate, current)
+                                        : propagate<SortedPauliSum<Word>>(one_gate, current);
+                require_terms_close(merged.terms, step.merged);
+                REQUIRE((step.mask.size() == step.merged.size()));
+                for (std::size_t index = 0; index < step.mask.size(); ++index) {
+                    const auto& item = step.merged[index];
+                    REQUIRE((step.mask[index] == (fixture.threshold == 0.0 ||
+                                                  std::abs(item.coeff) >= fixture.threshold)));
+                }
+                PropagationOptions options;
+                options.min_abs_coeff = fixture.threshold;
+                const auto retained =
+                    backend == 0 ? propagate<HashPauliSum<Word>>(one_gate, current, options)
+                                 : propagate<SortedPauliSum<Word>>(one_gate, current, options);
+                require_terms_close(retained.terms, step.retained);
+                REQUIRE((retained.expectation == Catch::Approx(step.expectation).margin(1e-12)));
+                current = retained.terms;
+            }
+        }
+    }
+}
+
+TEST_CASE("Backends agree on cross-limb propagation and diagnostics", "[T09][T12]") {
+    const Circuit circuit{
+        65,
+        BasisState::zero(65),
+        {
+            CliffordOperation{
+                CliffordGate::H,
+                {64},
+            },
+            PauliRotationOperation{Word::from_string(std::string(64, 'I') + "X"), 0.4},
+        },
+    };
+    const Observable observable{
+        term(std::string(64, 'I') + "Z", 0.5),
+        term(std::string(64, 'I') + "Z", -0.1),
+        term(std::string(63, 'I') + "XZ", 0.02),
+    };
+    PropagationOptions options;
+    options.min_abs_coeff = 0.05;
+    const auto hashed = propagate<HashPauliSum<Word>>(circuit, observable, options);
+    const auto sorted = propagate<SortedPauliSum<Word>>(circuit, observable, options);
+    require_terms_close(hashed.terms, sorted.terms);
+    REQUIRE((hashed.expectation == Catch::Approx(sorted.expectation).margin(1e-12)));
+    REQUIRE((hashed.stats.generated_terms == sorted.stats.generated_terms));
+    REQUIRE((hashed.stats.merged_terms == sorted.stats.merged_terms));
+    REQUIRE((hashed.stats.discarded_terms == sorted.stats.discarded_terms));
+    REQUIRE((hashed.stats.discarded_l1 == Catch::Approx(sorted.stats.discarded_l1).margin(1e-12)));
 }
