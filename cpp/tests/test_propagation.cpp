@@ -14,6 +14,9 @@
 #include <string_view>
 #include <vector>
 
+// Parenthesized REQUIRE expressions avoid LLVM 18 false positives from
+// Catch2 3.4 comparison decomposition (bugprone-chained-comparison).
+
 namespace {
 
 using namespace pauliprop;
@@ -50,7 +53,7 @@ Observable fixture_observable() {
 }
 
 void require_term(const PropagationResult& result, std::string_view word, Scalar value) {
-    REQUIRE(coefficient_of(result.terms, word) == Catch::Approx(value).margin(1e-12));
+    REQUIRE((coefficient_of(result.terms, word) == Catch::Approx(value).margin(1e-12)));
 }
 
 bool terms_differ(const std::vector<Term<Word>>& lhs, const std::vector<Term<Word>>& rhs) {
@@ -236,7 +239,7 @@ Scalar dense_expectation(const std::vector<Complex>& state, const Observable& ob
             result += std::conj(state[row]) * amplitude * state[column];
         }
     }
-    REQUIRE(std::abs(result.imag()) < 1e-10);
+    REQUIRE((std::abs(result.imag()) < 1e-10));
     return result.real();
 }
 
@@ -326,8 +329,8 @@ TEST_CASE("Fixed Julia propagation fixture matches every final term", "[T09]") {
     const auto sorted = propagate<SortedPauliSum<Word>>(circuit, observable);
     const auto hashed = propagate<HashPauliSum<Word>>(circuit, observable);
 
-    REQUIRE(sorted.expectation == Catch::Approx(0.9491583157201767).margin(1e-12));
-    REQUIRE(sorted.terms.size() == 10);
+    REQUIRE((sorted.expectation == Catch::Approx(0.9491583157201767).margin(1e-12)));
+    REQUIRE((sorted.terms.size() == 10));
     require_term(sorted, "IX", 0.5582127434044083);
     require_term(sorted, "IZ", 0.029975541711939835);
     require_term(sorted, "XX", 0.3571878901344828);
@@ -338,10 +341,10 @@ TEST_CASE("Fixed Julia propagation fixture matches every final term", "[T09]") {
     require_term(sorted, "ZI", 0.9323273456060345);
     require_term(sorted, "ZX", 0.030243046193377053);
     require_term(sorted, "ZZ", -0.013144571597797569);
-    REQUIRE(hashed.expectation == Catch::Approx(sorted.expectation).margin(1e-12));
-    REQUIRE(hashed.terms.size() == sorted.terms.size());
-    REQUIRE(sorted.stats.generated_terms > sorted.terms.size());
-    REQUIRE(sorted.stats.peak_terms >= sorted.terms.size());
+    REQUIRE((hashed.expectation == Catch::Approx(sorted.expectation).margin(1e-12)));
+    REQUIRE((hashed.terms.size() == sorted.terms.size()));
+    REQUIRE((sorted.stats.generated_terms > sorted.terms.size()));
+    REQUIRE((sorted.stats.peak_terms >= sorted.terms.size()));
 }
 
 TEST_CASE("Fixed Julia truncated propagation fixture matches the stepwise mask",
@@ -350,13 +353,13 @@ TEST_CASE("Fixed Julia truncated propagation fixture matches the stepwise mask",
     options.min_abs_coeff = 0.2;
     const auto result = propagate(fixture_circuit(), fixture_observable(), options);
 
-    REQUIRE(result.terms.size() == 4);
+    REQUIRE((result.terms.size() == 4));
     require_term(result, "IX", 0.5582127434044083);
     require_term(result, "XX", 0.3571878901344828);
     require_term(result, "YI", 0.361615431964962);
     require_term(result, "ZI", 0.9323273456060345);
-    REQUIRE(result.expectation == Catch::Approx(0.9323273456060345).margin(1e-12));
-    REQUIRE(result.stats.discarded_terms > 0);
+    REQUIRE((result.expectation == Catch::Approx(0.9323273456060345).margin(1e-12)));
+    REQUIRE((result.stats.discarded_terms > 0));
 }
 
 TEST_CASE("Fixed-seed Clifford circuits from 2 to 12 wires match dense statevectors", "[T09]") {
@@ -375,7 +378,7 @@ TEST_CASE("Fixed-seed Clifford circuits from 2 to 12 wires match dense statevect
         };
         const auto result = propagate(circuit, observable);
         const auto expected = dense_expectation(simulate_state(circuit), observable);
-        REQUIRE(result.expectation == Catch::Approx(expected).margin(1e-10));
+        REQUIRE((result.expectation == Catch::Approx(expected).margin(1e-10)));
     }
 }
 
@@ -400,13 +403,13 @@ TEST_CASE("Truncation merges first and keeps coefficients exactly at threshold",
     options.min_abs_coeff = 0.01;
     const auto result = propagate(circuit, observable, options);
 
-    REQUIRE(result.terms.size() == 3);
+    REQUIRE((result.terms.size() == 3));
     require_term(result, "XI", 0.012);
     require_term(result, "YI", -0.01);
     require_term(result, "ZI", 0.01);
-    REQUIRE(result.stats.discarded_terms == 1);
-    REQUIRE(result.stats.discarded_l1 == Catch::Approx(0.004));
-    REQUIRE(result.stats.discarded_l2_squared == Catch::Approx(0.004 * 0.004));
+    REQUIRE((result.stats.discarded_terms == 1));
+    REQUIRE((result.stats.discarded_l1 == Catch::Approx(0.004)));
+    REQUIRE((result.stats.discarded_l2_squared == Catch::Approx(0.004 * 0.004)));
 
     const Circuit empty_circuit{
         2,
@@ -419,8 +422,8 @@ TEST_CASE("Truncation merges first and keeps coefficients exactly at threshold",
     PropagationOptions aggressive;
     aggressive.min_abs_coeff = 1.0;
     const auto zero_gate = propagate(empty_circuit, Observable{term("ZI", 0.5)}, aggressive);
-    REQUIRE(zero_gate.terms.size() == 1);
-    REQUIRE(zero_gate.expectation == Catch::Approx(0.5));
+    REQUIRE((zero_gate.terms.size() == 1));
+    REQUIRE((zero_gate.expectation == Catch::Approx(0.5)));
 }
 
 TEST_CASE("Weight filtering and the expectation error bound are explicit", "[T11]") {
@@ -442,13 +445,13 @@ TEST_CASE("Weight filtering and the expectation error bound are explicit", "[T11
     options.max_weight = 1;
     const auto approximate = propagate(circuit, observable, options);
 
-    REQUIRE(approximate.stats.discarded_terms > 0);
-    REQUIRE(approximate.expectation == Catch::Approx(1.4));
+    REQUIRE((approximate.stats.discarded_terms > 0));
+    REQUIRE((approximate.expectation == Catch::Approx(1.4)));
     require_term(approximate, "ZI", 0.4);
-    REQUIRE(std::abs(exact.expectation - approximate.expectation) <=
-            approximate.stats.discarded_l1 + 1e-12);
+    REQUIRE((std::abs(exact.expectation - approximate.expectation) <=
+             approximate.stats.discarded_l1 + 1e-12));
     for (const auto& item : approximate.terms) {
-        REQUIRE(item.word.weight() <= 1);
+        REQUIRE((item.word.weight() <= 1));
     }
 }
 
@@ -519,7 +522,7 @@ TEST_CASE("Computational basis overlap handles subsets, parity, and X/Y zeros", 
     };
     const auto result = propagate(circuit, observable);
 
-    REQUIRE(result.expectation == Catch::Approx(0.7));
+    REQUIRE((result.expectation == Catch::Approx(0.7)));
 }
 
 TEST_CASE("Hamiltonian terms and multiple measurements propagate independently", "[T14][T15]") {
@@ -543,8 +546,8 @@ TEST_CASE("Hamiltonian terms and multiple measurements propagate independently",
     options.min_abs_coeff = 0.15;
     const auto results = propagate_observables(circuit, observables, options);
 
-    REQUIRE(results.size() == observables.size());
-    REQUIRE(results[0].expectation == Catch::Approx(0.5 + std::cos(0.3)));
+    REQUIRE((results.size() == observables.size()));
+    REQUIRE((results[0].expectation == Catch::Approx(0.5 + std::cos(0.3))));
     REQUIRE(terms_differ(results[1].terms, results[2].terms));
 }
 

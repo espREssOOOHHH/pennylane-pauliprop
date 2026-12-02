@@ -10,6 +10,9 @@
 #include <span>
 #include <string>
 
+// Parenthesized REQUIRE expressions avoid LLVM 18 false positives from
+// Catch2 3.4 comparison decomposition (bugprone-chained-comparison).
+
 namespace {
 
 using Word = pauliprop::PauliWord<1>;
@@ -170,10 +173,10 @@ Complex phase_factor(pauliprop::Phase phase) {
 void require_same_matrix(const Matrix& lhs, const Matrix& rhs) {
     for (std::size_t row = 0; row < 4; ++row) {
         for (std::size_t column = 0; column < 4; ++column) {
-            REQUIRE(lhs[row][column].real() ==
-                    Catch::Approx(rhs[row][column].real()).margin(1e-12));
-            REQUIRE(lhs[row][column].imag() ==
-                    Catch::Approx(rhs[row][column].imag()).margin(1e-12));
+            REQUIRE(
+                (lhs[row][column].real() == Catch::Approx(rhs[row][column].real()).margin(1e-12)));
+            REQUIRE(
+                (lhs[row][column].imag() == Catch::Approx(rhs[row][column].imag()).margin(1e-12)));
         }
     }
 }
@@ -269,9 +272,9 @@ TEST_CASE("Clifford inverse gates restore every Pauli word and phase", "[T07]") 
             const auto mapped = apply_clifford(input, gate, wires);
             const auto restored = apply_clifford(mapped.word, inverse, wires);
             CAPTURE(gate, input.to_string());
-            REQUIRE(restored.word == input);
-            REQUIRE(compose_phase(mapped.phase, restored.phase) ==
-                    static_cast<std::uint8_t>(Phase::Plus));
+            REQUIRE((restored.word == input));
+            REQUIRE((compose_phase(mapped.phase, restored.phase) ==
+                     static_cast<std::uint8_t>(Phase::Plus)));
         }
     }
 }
@@ -299,17 +302,17 @@ TEST_CASE("Clifford mappings preserve Pauli bits across limb boundaries", "[T07]
     input.set(511, Pauli::Y);
     const std::array<Wire, 1> h_wire{64};
     const auto hadamard = apply_clifford(input, CliffordGate::H, h_wire);
-    REQUIRE(hadamard.word.at(64) == Pauli::Z);
-    REQUIRE(hadamard.word.at(511) == Pauli::Y);
-    REQUIRE(hadamard.phase == Phase::Plus);
+    REQUIRE((hadamard.word.at(64) == Pauli::Z));
+    REQUIRE((hadamard.word.at(511) == Pauli::Y));
+    REQUIRE((hadamard.phase == Phase::Plus));
 
     const std::array<Wire, 2> control_target{511, 64};
     WideWord control_input{512};
     control_input.set(511, Pauli::X);
     const auto cnot = apply_clifford(control_input, CliffordGate::CNOT, control_target);
-    REQUIRE(cnot.word.at(511) == Pauli::X);
-    REQUIRE(cnot.word.at(64) == Pauli::X);
-    REQUIRE(cnot.phase == Phase::Plus);
+    REQUIRE((cnot.word.at(511) == Pauli::X));
+    REQUIRE((cnot.word.at(64) == Pauli::X));
+    REQUIRE((cnot.phase == Phase::Plus));
 }
 
 TEST_CASE("Two-wire Clifford gates leave spectator wires unchanged", "[T07]") {
@@ -317,10 +320,10 @@ TEST_CASE("Two-wire Clifford gates leave spectator wires unchanged", "[T07]") {
     const std::array<Wire, 2> wires{1, 2};
 
     const auto cnot = apply_clifford(Word::from_string("XXI"), CliffordGate::CNOT, wires);
-    REQUIRE(cnot.word == Word::from_string("XXX"));
-    REQUIRE(cnot.phase == Phase::Plus);
+    REQUIRE((cnot.word == Word::from_string("XXX")));
+    REQUIRE((cnot.phase == Phase::Plus));
 
     const auto swap = apply_clifford(Word::from_string("YIX"), CliffordGate::SWAP, wires);
-    REQUIRE(swap.word == Word::from_string("YXI"));
-    REQUIRE(swap.phase == Phase::Plus);
+    REQUIRE((swap.word == Word::from_string("YXI")));
+    REQUIRE((swap.phase == Phase::Plus));
 }

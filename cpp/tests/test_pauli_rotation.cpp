@@ -11,6 +11,9 @@
 #include <numbers>
 #include <random>
 
+// Parenthesized REQUIRE expressions avoid LLVM 18 false positives from
+// Catch2 3.4 comparison decomposition (bugprone-chained-comparison).
+
 namespace {
 
 using Word = pauliprop::PauliWord<1>;
@@ -105,10 +108,10 @@ Matrix expansion_matrix(const pauliprop::PauliRotationExpansion<Word>& expansion
 void require_same_matrix(const Matrix& lhs, const Matrix& rhs) {
     for (std::size_t row = 0; row < 4; ++row) {
         for (std::size_t column = 0; column < 4; ++column) {
-            REQUIRE(lhs[row][column].real() ==
-                    Catch::Approx(rhs[row][column].real()).margin(1e-12));
-            REQUIRE(lhs[row][column].imag() ==
-                    Catch::Approx(rhs[row][column].imag()).margin(1e-12));
+            REQUIRE(
+                (lhs[row][column].real() == Catch::Approx(rhs[row][column].real()).margin(1e-12)));
+            REQUIRE(
+                (lhs[row][column].imag() == Catch::Approx(rhs[row][column].imag()).margin(1e-12)));
         }
     }
 }
