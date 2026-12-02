@@ -1,0 +1,13 @@
+.venv/
+/build/
+/build-*/
+/CMakeUserPresets.json
+/dist/
+/.pytest_cache/
+/.ruff_cache/
+/.coverage
+__pycache__/
+*.py[cod]
+*.egg-info/
+.DS_Store
+

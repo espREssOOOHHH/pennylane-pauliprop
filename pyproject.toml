@@ -1,0 +1,40 @@
+[build-system]
+requires = ["scikit-build-core==1.1.2", "nanobind==3.1.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "pennylane-pauliprop"
+version = "0.1.0"
+description = "A differentiable C++ Pauli propagation simulator for PennyLane"
+readme = "README.md"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "numpy>=2.0",
+    "pennylane>=0.45.1",
+]
+
+[project.entry-points."pennylane.plugins"]
+"pauliprop.cpu" = "pennylane_pauliprop.device:PauliPropagationDevice"
+
+[dependency-groups]
+dev = [
+    "nanobind==3.1.0",
+    "pytest>=8.4",
+    "pytest-cov>=6.0",
+    "ruff>=0.14",
+]
+
+[tool.scikit-build]
+wheel.packages = ["python/pennylane_pauliprop"]
+cmake.build-type = "Release"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+

@@ -1,0 +1,939 @@
+{
+  "schema_version": 1,
+  "provenance": {
+    "upstream": "https://github.com/SparqleSim/PauliPropagation.jl",
+    "tag": "v0.9.2",
+    "commit": "26d7f2d33c0ee986c876727901f7e196b08c55e8",
+    "julia_version": "1.12.7",
+    "json_version": "0.21.4",
+    "project_sha256": "700486c11f38c54dc3edc4f40beede6c898585caf26976758aaae5cd1e876cc6",
+    "manifest_sha256": "e9e1a388a18fd1647005a82c830b4031ecf935cc8ba2f37e6fe85f25d6b160a5",
+    "exporter_sha256": "7293622be558313adf2c75e7a1292e85cbd1739131bd2fc180ddc635f0ae7e30",
+    "license": "Apache-2.0"
+  },
+  "conventions": {
+    "wire_index_base": 0,
+    "string_order": "ascending internal wire index",
+    "picture": "Heisenberg U† O U, reverse circuit order",
+    "rotation": "R_P(theta) = exp(-i theta P / 2)",
+    "coefficient_type": "Float64",
+    "threads": 1,
+    "canonical_order": "lexicographic Pauli string; exact zeros omitted",
+    "truncation": "merge then remove abs(coeff) < min_abs_coeff"
+  },
+  "algebra": [
+    {
+      "lhs": "I",
+      "rhs": "I",
+      "product": "I",
+      "phase_exponent": 0,
+      "commutes": true,
+      "weight": 0
+    },
+    {
+      "lhs": "I",
+      "rhs": "X",
+      "product": "X",
+      "phase_exponent": 0,
+      "commutes": true,
+      "weight": 1
+    },
+    {
+      "lhs": "I",
+      "rhs": "Y",
+      "product": "Y",
+      "phase_exponent": 0,
+      "commutes": true,
+      "weight": 1
+    },
+    {
+      "lhs": "I",
+      "rhs": "Z",
+      "product": "Z",
+      "phase_exponent": 0,
+      "commutes": true,
+      "weight": 1
+    },
+    {
+      "lhs": "X",
+      "rhs": "I",
+      "product": "X",
+      "phase_exponent": 0,
+      "commutes": true,
+      "weight": 1
+    },
+    {
+      "lhs": "X",
+      "rhs": "X",
+      "product": "I",
+      "phase_exponent": 0,
+      "commutes": true,
+      "weight": 0
+    },
+    {
+      "lhs": "X",
+      "rhs": "Y",
+      "product": "Z",
+      "phase_exponent": 1,
+      "commutes": false,
+      "weight": 1
+    },
+    {
+      "lhs": "X",
+      "rhs": "Z",
+      "product": "Y",
+      "phase_exponent": 3,
+      "commutes": false,
+      "weight": 1
+    },
+    {
+      "lhs": "Y",
+      "rhs": "I",
+      "product": "Y",
+      "phase_exponent": 0,
+      "commutes": true,
+      "weight": 1
+    },
+    {
+      "lhs": "Y",
+      "rhs": "X",
+      "product": "Z",
+      "phase_exponent": 3,
+      "commutes": false,
+      "weight": 1
+    },
+    {
+      "lhs": "Y",
+      "rhs": "Y",
+      "product": "I",
+      "phase_exponent": 0,
+      "commutes": true,
+      "weight": 0
+    },
+    {
+      "lhs": "Y",
+      "rhs": "Z",
+      "product": "X",
+      "phase_exponent": 1,
+      "commutes": false,
+      "weight": 1
+    },
+    {
+      "lhs": "Z",
+      "rhs": "I",
+      "product": "Z",
+      "phase_exponent": 0,
+      "commutes": true,
+      "weight": 1
+    },
+    {
+      "lhs": "Z",
+      "rhs": "X",
+      "product": "Y",
+      "phase_exponent": 1,
+      "commutes": false,
+      "weight": 1
+    },
+    {
+      "lhs": "Z",
+      "rhs": "Y",
+      "product": "X",
+      "phase_exponent": 3,
+      "commutes": false,
+      "weight": 1
+    },
+    {
+      "lhs": "Z",
+      "rhs": "Z",
+      "product": "I",
+      "phase_exponent": 0,
+      "commutes": true,
+      "weight": 0
+    }
+  ],
+  "multi_limb_algebra": [
+    {
+      "num_wires": 65,
+      "lower_wire": 63,
+      "lhs": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIXX",
+      "rhs": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIYY",
+      "product": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZZ",
+      "phase_real": -1.0,
+      "phase_imag": 0.0,
+      "commutes": true,
+      "weight": 2
+    },
+    {
+      "num_wires": 129,
+      "lower_wire": 127,
+      "lhs": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIXX",
+      "rhs": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIYY",
+      "product": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZZ",
+      "phase_real": -1.0,
+      "phase_imag": 0.0,
+      "commutes": true,
+      "weight": 2
+    },
+    {
+      "num_wires": 257,
+      "lower_wire": 255,
+      "lhs": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIXX",
+      "rhs": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIYY",
+      "product": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZZ",
+      "phase_real": -1.0,
+      "phase_imag": 0.0,
+      "commutes": true,
+      "weight": 2
+    },
+    {
+      "num_wires": 512,
+      "lower_wire": 510,
+      "lhs": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIXX",
+      "rhs": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIYY",
+      "product": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZZ",
+      "phase_real": -1.0,
+      "phase_imag": 0.0,
+      "commutes": true,
+      "weight": 2
+    }
+  ],
+  "propagation": [
+    {
+      "num_wires": 2,
+      "circuit": [
+        {
+          "name": "RX",
+          "wires": [
+            0
+          ],
+          "parameter": 0.37
+        },
+        {
+          "name": "RY",
+          "wires": [
+            1
+          ],
+          "parameter": -0.41
+        },
+        {
+          "name": "RZ",
+          "wires": [
+            0
+          ],
+          "parameter": 0.23
+        },
+        {
+          "name": "CNOT",
+          "wires": [
+            0,
+            1
+          ],
+          "parameter": null
+        }
+      ],
+      "parameters": [
+        0.37,
+        -0.41,
+        0.23
+      ],
+      "initial_terms": [
+        {
+          "word": "IX",
+          "coeff": 0.5
+        },
+        {
+          "word": "XI",
+          "coeff": 0.4
+        },
+        {
+          "word": "ZI",
+          "coeff": 1.0
+        },
+        {
+          "word": "ZZ",
+          "coeff": 0.25
+        }
+      ],
+      "min_abs_coeff": 0.0,
+      "steps": [
+        {
+          "circuit_gate_index": 3,
+          "merged_terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.25
+            },
+            {
+              "word": "XX",
+              "coeff": 0.4
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "kept_mask": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.25
+            },
+            {
+              "word": "XX",
+              "coeff": 0.4
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "expectation_zero": 1.25
+        },
+        {
+          "circuit_gate_index": 2,
+          "merged_terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.25
+            },
+            {
+              "word": "XX",
+              "coeff": 0.38946655800214997
+            },
+            {
+              "word": "YX",
+              "coeff": -0.09119100941407537
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "kept_mask": [
+            true,
+            true,
+            true,
+            true,
+            true
+          ],
+          "terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.25
+            },
+            {
+              "word": "XX",
+              "coeff": 0.38946655800214997
+            },
+            {
+              "word": "YX",
+              "coeff": -0.09119100941407537
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "expectation_zero": 1.25
+        },
+        {
+          "circuit_gate_index": 1,
+          "merged_terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5582127434044083
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.029975541711939835
+            },
+            {
+              "word": "XX",
+              "coeff": 0.3571878901344828
+            },
+            {
+              "word": "XZ",
+              "coeff": -0.15524500295764326
+            },
+            {
+              "word": "YX",
+              "coeff": -0.08363317358731359
+            },
+            {
+              "word": "YZ",
+              "coeff": 0.03634958698076576
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "kept_mask": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ],
+          "terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5582127434044083
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.029975541711939835
+            },
+            {
+              "word": "XX",
+              "coeff": 0.3571878901344828
+            },
+            {
+              "word": "XZ",
+              "coeff": -0.15524500295764326
+            },
+            {
+              "word": "YX",
+              "coeff": -0.08363317358731359
+            },
+            {
+              "word": "YZ",
+              "coeff": 0.03634958698076576
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "expectation_zero": 1.0299755417119398
+        },
+        {
+          "circuit_gate_index": 0,
+          "merged_terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5582127434044083
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.029975541711939835
+            },
+            {
+              "word": "XX",
+              "coeff": 0.3571878901344828
+            },
+            {
+              "word": "XZ",
+              "coeff": -0.15524500295764326
+            },
+            {
+              "word": "YI",
+              "coeff": 0.361615431964962
+            },
+            {
+              "word": "YX",
+              "coeff": -0.0779734947352688
+            },
+            {
+              "word": "YZ",
+              "coeff": 0.03388971394365301
+            },
+            {
+              "word": "ZI",
+              "coeff": 0.9323273456060345
+            },
+            {
+              "word": "ZX",
+              "coeff": 0.030243046193377053
+            },
+            {
+              "word": "ZZ",
+              "coeff": -0.013144571597797569
+            }
+          ],
+          "kept_mask": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ],
+          "terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5582127434044083
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.029975541711939835
+            },
+            {
+              "word": "XX",
+              "coeff": 0.3571878901344828
+            },
+            {
+              "word": "XZ",
+              "coeff": -0.15524500295764326
+            },
+            {
+              "word": "YI",
+              "coeff": 0.361615431964962
+            },
+            {
+              "word": "YX",
+              "coeff": -0.0779734947352688
+            },
+            {
+              "word": "YZ",
+              "coeff": 0.03388971394365301
+            },
+            {
+              "word": "ZI",
+              "coeff": 0.9323273456060345
+            },
+            {
+              "word": "ZX",
+              "coeff": 0.030243046193377053
+            },
+            {
+              "word": "ZZ",
+              "coeff": -0.013144571597797569
+            }
+          ],
+          "expectation_zero": 0.9491583157201767
+        }
+      ],
+      "final_terms": [
+        {
+          "word": "IX",
+          "coeff": 0.5582127434044083
+        },
+        {
+          "word": "IZ",
+          "coeff": 0.029975541711939835
+        },
+        {
+          "word": "XX",
+          "coeff": 0.3571878901344828
+        },
+        {
+          "word": "XZ",
+          "coeff": -0.15524500295764326
+        },
+        {
+          "word": "YI",
+          "coeff": 0.361615431964962
+        },
+        {
+          "word": "YX",
+          "coeff": -0.0779734947352688
+        },
+        {
+          "word": "YZ",
+          "coeff": 0.03388971394365301
+        },
+        {
+          "word": "ZI",
+          "coeff": 0.9323273456060345
+        },
+        {
+          "word": "ZX",
+          "coeff": 0.030243046193377053
+        },
+        {
+          "word": "ZZ",
+          "coeff": -0.013144571597797569
+        }
+      ],
+      "expectation_zero": 0.9491583157201767
+    },
+    {
+      "num_wires": 2,
+      "circuit": [
+        {
+          "name": "RX",
+          "wires": [
+            0
+          ],
+          "parameter": 0.37
+        },
+        {
+          "name": "RY",
+          "wires": [
+            1
+          ],
+          "parameter": -0.41
+        },
+        {
+          "name": "RZ",
+          "wires": [
+            0
+          ],
+          "parameter": 0.23
+        },
+        {
+          "name": "CNOT",
+          "wires": [
+            0,
+            1
+          ],
+          "parameter": null
+        }
+      ],
+      "parameters": [
+        0.37,
+        -0.41,
+        0.23
+      ],
+      "initial_terms": [
+        {
+          "word": "IX",
+          "coeff": 0.5
+        },
+        {
+          "word": "XI",
+          "coeff": 0.4
+        },
+        {
+          "word": "ZI",
+          "coeff": 1.0
+        },
+        {
+          "word": "ZZ",
+          "coeff": 0.25
+        }
+      ],
+      "min_abs_coeff": 0.2,
+      "steps": [
+        {
+          "circuit_gate_index": 3,
+          "merged_terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.25
+            },
+            {
+              "word": "XX",
+              "coeff": 0.4
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "kept_mask": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.25
+            },
+            {
+              "word": "XX",
+              "coeff": 0.4
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "expectation_zero": 1.25
+        },
+        {
+          "circuit_gate_index": 2,
+          "merged_terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.25
+            },
+            {
+              "word": "XX",
+              "coeff": 0.38946655800214997
+            },
+            {
+              "word": "YX",
+              "coeff": -0.09119100941407537
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "kept_mask": [
+            true,
+            true,
+            true,
+            false,
+            true
+          ],
+          "terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.25
+            },
+            {
+              "word": "XX",
+              "coeff": 0.38946655800214997
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "expectation_zero": 1.25
+        },
+        {
+          "circuit_gate_index": 1,
+          "merged_terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5582127434044083
+            },
+            {
+              "word": "IZ",
+              "coeff": 0.029975541711939835
+            },
+            {
+              "word": "XX",
+              "coeff": 0.3571878901344828
+            },
+            {
+              "word": "XZ",
+              "coeff": -0.15524500295764326
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "kept_mask": [
+            true,
+            false,
+            true,
+            false,
+            true
+          ],
+          "terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5582127434044083
+            },
+            {
+              "word": "XX",
+              "coeff": 0.3571878901344828
+            },
+            {
+              "word": "ZI",
+              "coeff": 1.0
+            }
+          ],
+          "expectation_zero": 1.0
+        },
+        {
+          "circuit_gate_index": 0,
+          "merged_terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5582127434044083
+            },
+            {
+              "word": "XX",
+              "coeff": 0.3571878901344828
+            },
+            {
+              "word": "YI",
+              "coeff": 0.361615431964962
+            },
+            {
+              "word": "ZI",
+              "coeff": 0.9323273456060345
+            }
+          ],
+          "kept_mask": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "terms": [
+            {
+              "word": "IX",
+              "coeff": 0.5582127434044083
+            },
+            {
+              "word": "XX",
+              "coeff": 0.3571878901344828
+            },
+            {
+              "word": "YI",
+              "coeff": 0.361615431964962
+            },
+            {
+              "word": "ZI",
+              "coeff": 0.9323273456060345
+            }
+          ],
+          "expectation_zero": 0.9323273456060345
+        }
+      ],
+      "final_terms": [
+        {
+          "word": "IX",
+          "coeff": 0.5582127434044083
+        },
+        {
+          "word": "XX",
+          "coeff": 0.3571878901344828
+        },
+        {
+          "word": "YI",
+          "coeff": 0.361615431964962
+        },
+        {
+          "word": "ZI",
+          "coeff": 0.9323273456060345
+        }
+      ],
+      "expectation_zero": 0.9323273456060345
+    }
+  ],
+  "merge_truncate": {
+    "num_wires": 2,
+    "contributions": [
+      {
+        "word": "XI",
+        "coeff": 0.006
+      },
+      {
+        "word": "XI",
+        "coeff": 0.006
+      },
+      {
+        "word": "YI",
+        "coeff": 0.01
+      },
+      {
+        "word": "ZI",
+        "coeff": -0.01
+      },
+      {
+        "word": "IZ",
+        "coeff": 0.004
+      },
+      {
+        "word": "IZ",
+        "coeff": -0.004
+      }
+    ],
+    "min_abs_coeff": 0.01,
+    "merged_terms": [
+      {
+        "word": "XI",
+        "coeff": 0.012
+      },
+      {
+        "word": "YI",
+        "coeff": 0.01
+      },
+      {
+        "word": "ZI",
+        "coeff": -0.01
+      }
+    ],
+    "kept_mask": [
+      true,
+      true,
+      true
+    ],
+    "terms": [
+      {
+        "word": "XI",
+        "coeff": 0.012
+      },
+      {
+        "word": "YI",
+        "coeff": 0.01
+      },
+      {
+        "word": "ZI",
+        "coeff": -0.01
+      }
+    ],
+    "expectation_zero": -0.01
+  },
+  "zero_primal_nonzero_gradient": {
+    "num_wires": 1,
+    "circuit": [
+      {
+        "name": "RY",
+        "wires": [
+          0
+        ],
+        "parameter": 0.0
+      }
+    ],
+    "observable": [
+      {
+        "word": "X",
+        "coeff": 1.0
+      }
+    ],
+    "min_abs_coeff": 0.0,
+    "expectation_zero": 0.0,
+    "gradient": [
+      1.0
+    ],
+    "parameter_shift_gradient": [
+      1.0
+    ],
+    "gradient_source": "upstream rewindgradient; independent parameter-shift cross-check"
+  }
+}

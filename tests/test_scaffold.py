@@ -1,0 +1,40 @@
+from importlib.metadata import entry_points
+
+import pennylane as qml
+import pytest
+from pennylane_pauliprop import __version__, _core
+from pennylane_pauliprop.device import PauliPropagationDevice
+
+
+def test_package_version() -> None:
+    assert __version__ == "0.1.0"
+
+
+def test_pennylane_plugin_entry_point() -> None:
+    plugins = entry_points(group="pennylane.plugins")
+    assert any(
+        plugin.name == "pauliprop.cpu"
+        and plugin.value == "pennylane_pauliprop.device:PauliPropagationDevice"
+        for plugin in plugins
+    )
+
+
+def test_device_can_be_constructed() -> None:
+    device = PauliPropagationDevice(wires=2)
+    assert device.name == "PennyLane Pauli Propagation (CPU)"
+
+
+def test_native_word_weight() -> None:
+    # This calls the compiled core, detecting a stale installed extension.
+    assert _core.pauli_word_weight("IXYZI") == 3
+    assert _core.pauli_word_weight("I" * 63 + "XY") == 2
+    with pytest.raises(ValueError, match="Pauli strings"):
+        _core.pauli_word_weight("A")
+
+
+def test_public_plugin_discovery_and_execution_boundary() -> None:
+    device = qml.device("pauliprop.cpu", wires=["first", 7])
+    assert isinstance(device, PauliPropagationDevice)
+    assert list(device.wires) == ["first", 7]
+    with pytest.raises(NotImplementedError, match="execution engine"):
+        device.execute(())
