@@ -17,7 +17,7 @@
 
 ## 最新验证
 
-M2 被测源码提交为 `e80572d`；完整质量检查在提交前同内容工作区执行，提交后源码未修改。M3 首个 Device 执行切片在当前工作区通过本地完整门禁，提交后记录修订；远端 CI 待验证。环境：macOS 27.2.1 arm64；Homebrew LLVM 23.1.6（完整检查）、Apple Clang 21.0.0（独立 core/sanitizer）、CMake 4.5.1、Ninja 1.13.2、Catch2 3.16.1、Python 3.13.18、uv 0.11.24、PennyLane 0.45.1。
+M2 被测源码提交为 `e80572d`；完整质量检查在提交前同内容工作区执行，提交后源码未修改。M3 首个 Device 执行切片源码提交为 `9ce940e`；本地完整门禁在提交前同内容工作区通过，提交后源码未改。环境：macOS 27.2.1 arm64；Homebrew LLVM 23.1.6（完整检查）、Apple Clang 21.0.0（独立 core/sanitizer）、CMake 4.5.1、Ninja 1.13.2、Catch2 3.16.1、Python 3.13.18、uv 0.11.24、PennyLane 0.45.1。
 
 | 检查 | 本轮结果 |
 |---|---|
@@ -25,7 +25,8 @@ M2 被测源码提交为 `e80572d`；完整质量检查在提交前同内容工�
 | `source scripts/dev-env.sh && ./scripts/check.sh` | 通过：42/42 CTest、22/22 pytest、Ruff、clang-format、clang-tidy、Release benchmark build/smoke |
 | `./scripts/check-core.sh core-test-sanitized` | 42/42，通过；无 sanitizer 报告 |
 | Release benchmark build/smoke + fixture generator lint/drift | 通过；脚本与 benchmark 纳入格式和静态检查，生成数据与 JSON 一致 |
-| M2 [CI 46822290193](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46822290193) | `18d9986` 的 Linux x86_64/macOS arm64 quality 与 Linux ASan/UBSan 三项成功；M3 工作区尚未远端验证 |
+| M2 [CI 46822290193](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46822290193) | `18d9986` 的 Linux x86_64/macOS arm64 quality 与 Linux ASan/UBSan 三项成功 |
+| M3 [CI 46823754651](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46823754651) | `9ce940e` 的 Linux x86_64/macOS arm64 quality 与 Linux ASan/UBSan 三项成功 |
 
 ## 仓库管理与参考
 
