@@ -1,7 +1,7 @@
 # PauliPropagation.jl C++ 移植调研与开发规划
 
 - 日期：2026-12-01
-- 状态：调研结论已整理；对话中的 SDS 原件已按附件原样归档于 `2026-12-01_sds.md`
+- 状态：调研结论已整理；活跃设计契约已迁移至 [SDS](../SDS.md)，设计修订见 [ADR](../adr/)
 - 目标项目：pennylane-pauliprop，核心库暂定名 libpauliprop
 - 范围：只研究 Julia PauliPropagation.jl；NVIDIA cuPauliProp 不纳入项目
 
@@ -98,7 +98,7 @@ GPU、有限 shots、通用噪声传播和二阶导数仍属于 SDS 的 P1/P2，
 - Python 使用 Ruff 做 lint 与格式校验；pytest 承载 Python 单元和集成测试。
 - C++ 使用 Catch2 编写单元测试并由 CTest 发现/运行；阶段一先覆盖代数，之后按 SDS 的 T01–T36 增量补齐。
 - 变更的退出标准是本地检查脚本与 CI 中的静态检查、构建和测试全部通过。ASan/UBSan 在核心内核阶段启用；Benchmark 只用于性能变更，不代替正确性测试。
-- 已配置 LLVM 风格、clang-tidy、Ruff、Catch2/CTest、pytest、本地统一检查脚本与 CI 工作流。当前测试只验证工具链和插件脚手架；阶段一开始补入 Pauli 代数等真实功能单测，再按 SDS 验收编号扩充。
+- 已配置 LLVM 风格、clang-tidy、Ruff、Catch2/CTest、pytest、本地统一检查脚本与 CI 工作流。测试覆盖进度与本地/远端验证状态见 [CONTEXT](../../CONTEXT.md)，按 SDS 验收编号逐项扩充。
 
 ## 验证规划
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.11", "nanobind>=2.10"]
+requires = ["scikit-build-core==1.1.2", "nanobind==3.1.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -18,7 +18,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "nanobind>=2.10",
+    "nanobind==3.1.0",
     "pytest>=8.4",
     "pytest-cov>=6.0",
     "ruff>=0.14",
@@ -26,7 +26,7 @@ dev = [
 
 [tool.scikit-build]
 wheel.packages = ["python/pennylane_pauliprop"]
-cmake.build-type = "Debug"
+cmake.build-type = "Release"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

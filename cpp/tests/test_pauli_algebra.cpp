@@ -3,12 +3,15 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <complex>
 #include <cstdint>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -111,16 +114,120 @@ template <typename Word> Word random_word(std::uint32_t wires, std::mt19937& gen
     return word;
 }
 
+// Explicit single-wire multiplication table, independent of the bit-mask implementation.
+struct OracleProduct {
+    std::string word;
+    unsigned phase = 0;
+};
+
+OracleProduct oracle_product(const std::string& lhs, const std::string& rhs) {
+    constexpr std::string_view paulis = "IXYZ";
+    constexpr std::array<std::string_view, 4> words{"IXYZ", "XIZY", "YZIX", "ZYXI"};
+    constexpr std::array phases{
+        std::array{0U, 0U, 0U, 0U},
+        std::array{0U, 0U, 1U, 3U},
+        std::array{0U, 3U, 0U, 1U},
+        std::array{0U, 1U, 3U, 0U},
+    };
+    OracleProduct result;
+    for (std::size_t wire = 0; wire < lhs.size(); ++wire) {
+        const auto left = paulis.find(lhs[wire]);
+        const auto right = paulis.find(rhs[wire]);
+        result.word.push_back(words[left][right]);
+        result.phase = (result.phase + phases[left][right]) % 4;
+    }
+    return result;
+}
+
+bool oracle_commutes(const std::string& lhs, const std::string& rhs) {
+    unsigned anticommuting_sites = 0;
+    for (std::size_t wire = 0; wire < lhs.size(); ++wire) {
+        if (lhs[wire] != 'I' && rhs[wire] != 'I' && lhs[wire] != rhs[wire]) {
+            ++anticommuting_sites;
+        }
+    }
+    return anticommuting_sites % 2 == 0;
+}
+
+// Catch2 assertion macros inflate the complexity metric for these fixture checks.
+template <std::size_t Limbs>
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+void verify_random_oracle(std::uint32_t wires) {
+    using namespace pauliprop;
+    constexpr std::uint32_t seed = 0x5041554c;
+    std::mt19937 generator{seed}; // NOLINT(bugprone-random-generator-seed)
+    for (int sample = 0; sample < 100; ++sample) {
+        const auto lhs = random_word<PauliWord<Limbs>>(wires, generator);
+        const auto rhs = random_word<PauliWord<Limbs>>(wires, generator);
+        const auto lhs_string = lhs.to_string();
+        const auto rhs_string = rhs.to_string();
+        CAPTURE(seed, Limbs, sample, wires, lhs_string, rhs_string);
+        const auto expected = oracle_product(lhs_string, rhs_string);
+        const auto product = multiply(lhs, rhs);
+        REQUIRE(product.word.to_string() == expected.word);
+        REQUIRE(static_cast<unsigned>(product.phase) == expected.phase);
+        REQUIRE(commutes(lhs, rhs) == oracle_commutes(lhs_string, rhs_string));
+        REQUIRE(lhs.weight() == std::count_if(lhs_string.begin(), lhs_string.end(),
+                                              [](char pauli) { return pauli != 'I'; }));
+        REQUIRE(rhs.weight() == std::count_if(rhs_string.begin(), rhs_string.end(),
+                                              [](char pauli) { return pauli != 'I'; }));
+    }
+}
+
+// Catch2 assertion macros inflate the complexity metric for these fixture checks.
+template <std::size_t Limbs>
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+void verify_boundary_algebra(std::uint32_t lower_wire) {
+    using namespace pauliprop;
+    using Word = PauliWord<Limbs>;
+    constexpr auto wires = Word::capacity;
+    const auto upper_wire = lower_wire + 1;
+    CAPTURE(Limbs, wires, lower_wire, upper_wire);
+    Word lhs{wires};
+    Word rhs{wires};
+    lhs.set(lower_wire, Pauli::X);
+    lhs.set(upper_wire, Pauli::X);
+    rhs.set(lower_wire, Pauli::Y);
+    rhs.set(upper_wire, Pauli::Y);
+    std::string expected(wires, 'I');
+    expected[lower_wire] = 'Z';
+    expected[upper_wire] = 'Z';
+    const auto product = multiply(lhs, rhs);
+    REQUIRE(product.word.to_string() == expected);
+    REQUIRE(product.phase == Phase::Minus);
+    REQUIRE(commutes(lhs, rhs));
+    REQUIRE(lhs.weight() == 2);
+    REQUIRE(product.word.weight() == 2);
+
+    const auto round_trip = Word::from_string(lhs.to_string());
+    REQUIRE(round_trip == lhs);
+    REQUIRE_FALSE(round_trip < lhs);
+    REQUIRE_FALSE(lhs < round_trip);
+    REQUIRE(PauliWordHash<Word>{}(round_trip) == PauliWordHash<Word>{}(lhs));
+    REQUIRE(lhs != rhs);
+    REQUIRE((lhs < rhs) != (rhs < lhs));
+    const std::unordered_set<Word, PauliWordHash<Word>> words{lhs, rhs, round_trip};
+    REQUIRE(words.size() == 2);
+    REQUIRE(words.contains(lhs));
+    REQUIRE(words.contains(rhs));
+
+    rhs.set(upper_wire, Pauli::I);
+    REQUIRE_FALSE(commutes(lhs, rhs));
+    REQUIRE(static_cast<unsigned>(multiply(lhs, rhs).phase) ==
+            oracle_product(lhs.to_string(), rhs.to_string()).phase);
+}
+
 } // namespace
 
 // Catch2 assertion macros inflate the measured complexity of these table-driven tests.
 // NOLINTBEGIN(readability-function-cognitive-complexity)
-TEST_CASE("Single-wire Pauli products preserve all sixteen matrix products") {
+TEST_CASE("Single-wire Pauli products preserve all sixteen matrix products", "[T01]") {
     using namespace pauliprop;
     constexpr std::array paulis{Pauli::I, Pauli::X, Pauli::Y, Pauli::Z};
 
     for (const auto lhs_pauli : paulis) {
         for (const auto rhs_pauli : paulis) {
+            CAPTURE(lhs_pauli, rhs_pauli);
             const auto product = multiply(one_wire_word<1>(lhs_pauli), one_wire_word<1>(rhs_pauli));
             const auto expected = multiply(matrix_for(lhs_pauli), matrix_for(rhs_pauli));
             const auto encoded = scale(phase_factor(product.phase), matrix_for(product.word.at(0)));
@@ -137,9 +244,16 @@ TEST_CASE("Single-wire Pauli products preserve all sixteen matrix products") {
     }
 }
 
-TEST_CASE("Random Pauli words obey product, phase, commutation, and weight rules") {
+TEST_CASE("Random products, commutation, and exact weights match an independent oracle", "[T02]") {
+    for (std::uint32_t wires = 2; wires <= 6; ++wires) {
+        verify_random_oracle<1>(wires);
+    }
+}
+
+TEST_CASE("Random Pauli products retain phase associativity", "[T02]") {
     using namespace pauliprop;
-    std::mt19937 generator{0x5041554c}; // NOLINT(bugprone-random-generator-seed)
+    constexpr std::uint32_t seed = 0x4153534f;
+    std::mt19937 generator{seed}; // NOLINT(bugprone-random-generator-seed)
 
     for (std::uint32_t wires = 2; wires <= 6; ++wires) {
         for (int sample = 0; sample < 100; ++sample) {
@@ -147,9 +261,10 @@ TEST_CASE("Random Pauli words obey product, phase, commutation, and weight rules
             const auto middle = random_word<PauliWord<1>>(wires, generator);
             const auto rhs = random_word<PauliWord<1>>(wires, generator);
 
-            REQUIRE(lhs.weight() <= wires);
-            REQUIRE(middle.weight() <= wires);
-            REQUIRE(rhs.weight() <= wires);
+            const auto lhs_string = lhs.to_string();
+            const auto middle_string = middle.to_string();
+            const auto rhs_string = rhs.to_string();
+            CAPTURE(seed, sample, wires, lhs_string, middle_string, rhs_string);
 
             const auto lhs_middle = multiply(lhs, middle);
             const auto left_associated = multiply(lhs_middle.word, rhs);
@@ -163,19 +278,11 @@ TEST_CASE("Random Pauli words obey product, phase, commutation, and weight rules
                                      4;
             REQUIRE(left_associated.word == right_associated.word);
             REQUIRE(left_phase == right_phase);
-
-            const auto forward = multiply(lhs, middle);
-            const auto reverse =
-                multiply(middle, lhs); // NOLINT(readability-suspicious-call-argument)
-            const auto phase_difference =
-                (static_cast<unsigned>(forward.phase) + 4 - static_cast<unsigned>(reverse.phase)) %
-                4;
-            REQUIRE(commutes(lhs, middle) == (phase_difference == 0));
         }
     }
 }
 
-TEST_CASE("Pauli words safely address limb boundaries through 512 wires") {
+TEST_CASE("Pauli words safely address limb boundaries through 512 wires", "[T03]") {
     verify_width<1>(63);
     verify_width<1>(64);
     verify_width<2>(65);
@@ -196,7 +303,41 @@ TEST_CASE("Pauli words safely address limb boundaries through 512 wires") {
         pauliprop::PauliWord<2>::from_masks(1, inactive_limb_masks, inactive_limb_masks),
         std::invalid_argument);
 }
-TEST_CASE("Pauli strings and arbitrary wire labels round trip without endian assumptions") {
+TEST_CASE("Products and commutation accumulate phases across limb boundaries", "[T03]") {
+    verify_boundary_algebra<1>(62);
+    verify_boundary_algebra<2>(63);
+    for (std::uint32_t lower_wire = 63; lower_wire < 255; lower_wire += 64) {
+        verify_boundary_algebra<4>(lower_wire);
+    }
+    for (std::uint32_t lower_wire = 63; lower_wire < 511; lower_wire += 64) {
+        verify_boundary_algebra<8>(lower_wire);
+    }
+    verify_boundary_algebra<8>(510);
+}
+
+TEST_CASE("Random multi-limb algebra matches the independent oracle", "[T02][T03]") {
+    verify_random_oracle<1>(63);
+    verify_random_oracle<1>(64);
+    verify_random_oracle<2>(65);
+    verify_random_oracle<2>(127);
+    verify_random_oracle<2>(128);
+    verify_random_oracle<4>(129);
+    verify_random_oracle<4>(255);
+    verify_random_oracle<4>(256);
+    verify_random_oracle<8>(257);
+    verify_random_oracle<8>(511);
+    verify_random_oracle<8>(512);
+}
+
+TEST_CASE("Invalid Pauli updates preserve the original word", "[T01]") {
+    auto word = pauliprop::PauliWord<1>::from_string("XYZ");
+    const auto original = word;
+    REQUIRE_THROWS_AS(word.set(1, static_cast<pauliprop::Pauli>(255)), std::invalid_argument);
+    REQUIRE(word == original);
+}
+
+TEST_CASE("Pauli strings and arbitrary wire labels round trip without endian assumptions",
+          "[T04]") {
     using namespace pauliprop;
     const WireMap<std::string> source_map{{"wire-12", "readout", "ancilla"}};
     PauliWord<1> source{3};

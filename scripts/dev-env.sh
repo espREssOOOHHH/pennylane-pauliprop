@@ -7,7 +7,13 @@ if ! command -v brew >/dev/null 2>&1; then
 fi
 
 BREW_PREFIX="$(brew --prefix)"
-LLVM_BIN="${BREW_PREFIX}/opt/llvm/bin"
+# CI pins LLVM 18; prefer the same version locally when installed. An explicit
+# prefix allows another supported toolchain without rewriting the script.
+PAULIPROP_LLVM_DIR="${PAULIPROP_LLVM_PREFIX:-${BREW_PREFIX}/opt/llvm@18}"
+if [ ! -d "$PAULIPROP_LLVM_DIR" ]; then
+    PAULIPROP_LLVM_DIR="${BREW_PREFIX}/opt/llvm"
+fi
+LLVM_BIN="${PAULIPROP_LLVM_DIR}/bin"
 LIBOMP_PREFIX="${BREW_PREFIX}/opt/libomp"
 
 if [ -d "$LLVM_BIN" ]; then
@@ -24,5 +30,5 @@ if [ -d "$LIBOMP_PREFIX" ]; then
     export OpenMP_ROOT CMAKE_PREFIX_PATH
 fi
 
-unset BREW_PREFIX LLVM_BIN LIBOMP_PREFIX
+unset BREW_PREFIX LLVM_BIN LIBOMP_PREFIX PAULIPROP_LLVM_DIR
 

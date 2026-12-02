@@ -5,8 +5,8 @@
 | 文档属性 | 值 |
 |---|---|
 | 文档编号 | PP-SDS-001 |
-| 版本 | 0.1.0-draft |
-| 日期 | 2026-12-01 |
+| 版本 | 0.1.1-draft |
+| 日期 | 2026-12-02 |
 | 状态 | Proposed — 待 PoC 验证及设计评审 |
 | 项目暂定名 | `pennylane-pauliprop` |
 | C++ 核心库 | `libpauliprop` |
@@ -15,7 +15,7 @@
 | PennyLane 兼容基线 | 0.45.1 |
 | 最低 C++ 标准 | C++20 |
 
-> 本文为工程设计契约，不是已实现的软件说明。MUST/必须表示验收要求，SHOULD/应表示推荐设计，MAY/可表示可选扩展。P0 为 v0.1 正式验收范围，P1 为下一阶段，P2 为探索或远期。代码均为拟定接口或伪代码，未编译执行。
+> 本文为工程设计契约，不是已实现的软件说明。MUST/必须表示验收要求，SHOULD/应表示推荐设计，MAY/可表示可选扩展。P0 为 v0.1 正式验收范围，P1 为下一阶段，P2 为探索或远期。接口草图用于描述语义；实际实现与验证状态见 [CONTEXT.md](../CONTEXT.md)。重要设计修订记录在 [adr/](adr/)。本文件是唯一维护中的 SDS。
 
 ## 1. 目标、范围与成功标准
 
@@ -165,12 +165,16 @@ struct Options {
 
 | 操作 | 契约 |
 |---|---|
-| `add(word, coeff)` | 贡献累加，允许构建期存在重复词 |
-| `canonicalize()` | 归并重复词，完成稳定排序/唯一化 |
-| `find(word)` | 缺失时数学系数为零；不可隐式插入 |
-| `erase_if(predicate)` | 仅在指定阶段执行截断 |
-| `terms()` | 唯一词的只读遍历 |
-| `clear()/reserve()` | 容量复用；不泄漏旧执行数据 |
+| `add(word, coeff)` | 贡献累加，允许构建期存在重复词；拒绝非有限输入及累加溢出，失败保持原值 |
+| `canonicalize()` | 归并重复词、移除精确零；Sorted 稳定排序/唯一化并复用存储 |
+| `find(word)` | 缺失时数学系数为零；不可隐式插入；已绑定容器拒绝不同 wire 数 |
+| `erase_if(predicate)` | 先归并和移除精确零，再对唯一项调用 predicate；仅在指定阶段截断 |
+| `for_each_term(visitor)` | 只读唯一非零项；Hash 顺序未指定，Sorted 规范化后有序且无复制；dirty Sorted 可分配 snapshot |
+| `snapshot_terms()` | 显式分配、拥有内容的有序快照 |
+| `size()/storage_size()` | size 为逻辑唯一非零项数，规范化前后相同；storage_size 为后端物理记录数 |
+| `clear()/reserve()` | 容量复用；clear 重置维度及旧数据，reserve 不改变逻辑内容 |
+
+首次成功 add（包括零系数）绑定 num_wires，后续 add/find 必须保持一致；全相消或截断为空仍保留维度，只有 clear 解除绑定。Hash 和 Sorted 按每个词的贡献插入顺序进行 FP64 累加，拒绝中间溢出；不同重排不承诺 bitwise 相同。visitor 接收 `const Word&` 与系数值；引用仅在当前回调期间有效，不得保存，回调不得修改容器。dirty Sorted 的 size/find/add 可为线性或排序复杂度；优化前以正确性为准，不能据此宣称性能达标。
 
 HashPauliSum 可使用 `std::unordered_map` 作为首版基准。SortedPauliSum 初版采用 `std::vector<Term>` + stable sort/reduce；P0 后期优化为分支归并，须先证明 ordering invariant。Zero-primal 词可以在仅 forward 的精确运行中删除，但梯度引擎必须保留必要结构或单独的 derivative support，不能根据当前非零系数推断可微结构。存储与结构 support 分离。
 
@@ -453,7 +457,7 @@ pennylane-pauliprop/
 └── .github/workflows/
 ```
 
-CMake 目标：`pauliprop_core`（不依赖 Python）、`_pauliprop`（binding module）、`pauliprop_tests`、`pauliprop_bench`。构建开关：`PP_BUILD_PYTHON`, `PP_BUILD_TESTS`, `PP_BUILD_BENCHMARKS`, `PP_ENABLE_OPENMP`, `PP_ENABLE_SANITIZERS`。Catch2、Google Benchmark 仅为开发依赖；第三方依赖锁定版本并记录许可。Python 版本及平台矩阵在 M0 根据 PennyLane 和 nanobind 实际支持确定，目标为 Linux x86_64/macOS arm64，Windows 与其他架构至少完成可行性检查，未通过 CI 的平台不得标为支持。默认 wheel 不要求 Julia 或网络下载运行时；安装后在干净环境验证 import 和插件发现。
+CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module）、`pauliprop_tests`、`pauliprop_bench`。构建开关：`PAULIPROP_BUILD_PYTHON`, `PAULIPROP_BUILD_TESTS`, `PAULIPROP_ENABLE_OPENMP`, `PAULIPROP_ENABLE_SANITIZERS`；benchmark 目标/开关在 M2 基线工作中添加。Catch2、Google Benchmark 仅为开发依赖；第三方依赖锁定版本并记录许可。Python 版本及平台矩阵在 M0 根据 PennyLane 和 nanobind 实际支持确定，目标为 Linux x86_64/macOS arm64，Windows 与其他架构至少完成可行性检查，未通过 CI 的平台不得标为支持。默认 wheel 不要求 Julia 或网络下载运行时；安装后在干净环境验证 import 和插件发现。
 
 ## 11. 测试计划与验收矩阵
 
@@ -548,13 +552,19 @@ P0 性能验收：至少完成单线程和多线程报告；C++ 核心与 Python
 | R8：直接移植许可与来源 | 中 | M0 检查 LICENSE、NOTICE、贡献源；保留修改声明 |
 | R9：wheel 与 OpenMP runtime 兼容 | 中 | clean environment CI；可选 OpenMP；逐平台验证 |
 
-必须在 M0/M1 完成的 PoC（建议顺序）：
+PoC 与正式验收按以下里程碑执行；不要求在 M0/M1 提前实现传播、Device 执行或微分层：
 
-1. C++ 编写 1–2 wire 的 Pauli algebra 及 16 个基础乘积测试。
-2. 使用简单 hash sum 实现 RX/RY/RZ 与 CNOT，验证 `RX(0)` 零 primal/非零梯度的 fixture。
-3. 实现一条 Forward AD 方向和 Cached Reverse trace；比较解析值、PennyLane 和有限差分。
-4. 锁定 Julia v0.9.2，导出逐门 canonical coefficients、截断 mask、期望值及梯度 fixture（明确 Julia 的 1-based 与 C++ 的 0-based 映射）。
-5. 完成最小 nanobind + PennyLane Device，使 `qml.device`、`qml.expval`、`qml.grad` 流程实际可运行；再扩展门集和高性能后端。
+| 内容 | 必须完成时间 | 验收与范围 |
+|---|---|---|
+| C++ 1–2 wire algebra、16 个基础乘积及多 limb 独立 oracle | M1 | T01–T06；相位和存储契约冻结 |
+| 固定 Julia v0.9.2、环境锁与 fixture 导出工具、来源和许可记录 | M0/M1 退出前 | 基础代数及小电路 baseline；fixture 字段明确 wire 映射 |
+| RX/RY/RZ、CNOT、逐门系数与截断 mask、期望值 fixture 对照 | M2 | T07–T15；逐步扩充 baseline，不作为 M1 的生产实现要求 |
+| nanobind + Device 注册及 qml.device 发现 | M0/M1 | 仅脚手架；execute 可显式报未实现 |
+| 完整 qml.expval/QNode 与 parameter-shift/finite-diff | M3 | T16–T20；真实电路执行 |
+| Forward AD、Cached Reverse 与 RX(0) 零 primal/非零导数 fixture | M4a | T21–T25、T29–T31；与解析值、PennyLane、有限差分核对 |
+| Rewind 及近似梯度诊断 | M4b | T26–T28；固定 Julia 源码对照 |
+
+可以在更早阶段做独立、限时的可行性实验；实验结果只用于风险判断，须记录于调研文档，不代替对应里程碑验收。Julia 导出工具随 M2/M4 增补逐门截断和梯度字段；当前 fixture 的实际覆盖范围及未验证项必须明确标记。
 
 开放研究议题：Rewind 精确 support 的充分条件、梯度感知截断、逆向 reconstruction error 的估计、checkpoint 策略、共享 observable 传播、CPU/GPU 多字编码。均不应阻塞 MVP；实验功能必须单独标识。
 

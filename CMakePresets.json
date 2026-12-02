@@ -47,6 +47,15 @@
       "cacheVariables": {
         "PAULIPROP_ENABLE_SANITIZERS": "ON"
       }
+    },
+    {
+      "name": "core-test-release",
+      "displayName": "Optimized standalone core tests and performance baseline",
+      "inherits": "core-test",
+      "binaryDir": "${sourceDir}/build/core-test-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
     }
   ],
   "buildPresets": [
@@ -65,6 +74,10 @@
     {
       "name": "core-test-sanitized",
       "configurePreset": "core-test-sanitized"
+    },
+    {
+      "name": "core-test-release",
+      "configurePreset": "core-test-release"
     }
   ],
   "testPresets": [
@@ -73,6 +86,9 @@
       "configurePreset": "test",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     },
     {
@@ -80,6 +96,9 @@
       "configurePreset": "core-test",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     },
     {
@@ -87,8 +106,20 @@
       "configurePreset": "core-test-sanitized",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "core-test-release",
+      "configurePreset": "core-test-release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     }
   ]
 }
-

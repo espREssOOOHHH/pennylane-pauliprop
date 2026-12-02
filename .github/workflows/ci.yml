@@ -4,21 +4,68 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   quality:
-    runs-on: ubuntu-24.04
+    name: Quality (${{ matrix.os }}, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Install native tools
+      - name: Install Linux native tools (LLVM 18)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes clang-format clang-tidy cmake ninja-build catch2 ripgrep
-      - name: Install uv
-        run: python -m pip install --upgrade uv
-      - name: Install project dependencies
-        run: uv sync --group dev
-      - name: Run lint, static analysis, build, and tests
+          sudo apt-get install --yes clang-18 clang-tools-18 clang-format-18 clang-tidy-18 cmake ninja-build catch2 ripgrep
+          echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+          echo "CC=clang-18" >> "$GITHUB_ENV"
+          echo "CXX=clang++-18" >> "$GITHUB_ENV"
+      - name: Install macOS native tools (LLVM 18)
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm@18 cmake ninja catch2 ripgrep
+          echo "PAULIPROP_LLVM_PREFIX=$(brew --prefix llvm@18)" >> "$GITHUB_ENV"
+          echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+          echo "CC=$(brew --prefix llvm@18)/bin/clang" >> "$GITHUB_ENV"
+          echo "CXX=$(brew --prefix llvm@18)/bin/clang++" >> "$GITHUB_ENV"
+      - name: Install pinned uv
+        run: python -m pip install uv==0.11.24
+      - name: Record toolchain and architecture
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          clang++ --version
+          clang-format --version
+          clang-tidy --version
+          cmake --version
+          uv --version
+      - name: Run lint, static analysis, native rebuild, and tests
         run: ./scripts/check.sh
+
+  sanitizers:
+    name: Core ASan and UBSan (Linux)
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang-18
+      CXX: clang++-18
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install standalone core tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-18 clang-tools-18 cmake ninja-build catch2
+      - name: Configure, build, and test with sanitizers
+        run: ./scripts/check-core.sh core-test-sanitized

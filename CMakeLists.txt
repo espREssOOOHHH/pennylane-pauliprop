@@ -15,18 +15,20 @@ target_include_directories(
         $<INSTALL_INTERFACE:include>
 )
 target_compile_features(pauliprop_core INTERFACE cxx_std_20)
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(pauliprop_core INTERFACE -Wall -Wextra -Wpedantic)
-endif()
-
-if(PAULIPROP_ENABLE_SANITIZERS)
+# Project diagnostics and instrumentation are private to targets we build.
+# Consumers of the header-only core retain their own warning policy.
+function(pauliprop_configure_target target)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-        target_compile_options(pauliprop_core INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer)
-        target_link_options(pauliprop_core INTERFACE -fsanitize=address,undefined)
-    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        if(PAULIPROP_ENABLE_SANITIZERS)
+            target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+        endif()
+    elseif(PAULIPROP_ENABLE_SANITIZERS)
         message(FATAL_ERROR "PAULIPROP_ENABLE_SANITIZERS requires Clang or GCC")
     endif()
-endif()
+endfunction()
 
 if(PAULIPROP_BUILD_PYTHON)
     if(DEFINED Python_EXECUTABLE AND NOT DEFINED Python_ROOT_DIR)
@@ -50,7 +52,7 @@ if(PAULIPROP_BUILD_PYTHON)
 
     nanobind_add_module(_core NB_STATIC cpp/bindings.cpp)
     target_link_libraries(_core PRIVATE pauliprop_core)
-    set_target_properties(_core PROPERTIES CXX_EXTENSIONS OFF)
+    pauliprop_configure_target(_core)
     install(TARGETS _core LIBRARY DESTINATION pennylane_pauliprop)
 endif()
 
@@ -72,6 +74,7 @@ if(PAULIPROP_BUILD_TESTS)
         cpp/tests/test_pauli_sum.cpp
     )
     target_link_libraries(pauliprop_tests PRIVATE pauliprop_core Catch2::Catch2WithMain)
+    pauliprop_configure_target(pauliprop_tests)
 
     include(Catch)
     catch_discover_tests(pauliprop_tests)

@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -80,33 +81,15 @@ template <std::size_t Limbs> class PauliWord {
 
     void set(Wire wire, Pauli pauli) {
         check_wire(wire);
-        switch (pauli) {
-        case Pauli::I:
-        case Pauli::X:
-        case Pauli::Y:
-        case Pauli::Z:
-            break;
-        default:
+        if (static_cast<std::uint8_t>(pauli) > static_cast<std::uint8_t>(Pauli::Z)) {
             throw std::invalid_argument("Invalid Pauli value");
         }
         const auto limb = wire / 64;
         const auto bit = std::uint64_t{1} << (wire % 64);
-        x_[limb] &= ~bit;
-        z_[limb] &= ~bit;
-        switch (pauli) {
-        case Pauli::I:
-            break;
-        case Pauli::X:
-            x_[limb] |= bit;
-            break;
-        case Pauli::Y:
-            x_[limb] |= bit;
-            z_[limb] |= bit;
-            break;
-        case Pauli::Z:
-            z_[limb] |= bit;
-            break;
-        }
+        const auto x_bit = pauli == Pauli::X || pauli == Pauli::Y;
+        const auto z_bit = pauli == Pauli::Z || pauli == Pauli::Y;
+        x_[limb] = (x_[limb] & ~bit) | (x_bit ? bit : 0);
+        z_[limb] = (z_[limb] & ~bit) | (z_bit ? bit : 0);
     }
 
     [[nodiscard]] std::uint32_t weight() const noexcept {
