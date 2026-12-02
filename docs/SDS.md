@@ -322,26 +322,27 @@ return f, g, diagnostics
 
 ### 8.1 Python 公共 API
 
+M3 当前可执行接口：
+
 ```python
 import pennylane as qml
 
 dev = qml.device(
-    'pauliprop.cpu', wires=100,
-    storage='auto', threads=4,
-    gradient_engine='auto', gradient_semantics='exact',
+    "pauliprop.cpu", wires=2, shots=None,
     min_abs_coeff=0.0, max_weight=None,
+    max_terms=None, max_input_contributions=None,
 )
 
-@qml.qnode(dev, interface='torch', diff_method='device', device_vjp=True)
+@qml.qnode(dev, diff_method="parameter-shift")
 def circuit(theta):
-    qml.RY(theta[0], wires=0)
+    qml.RY(theta, wires=0)
     qml.CNOT(wires=[0, 1])
     return qml.expval(qml.Z(1))
 ```
 
-近似模式示例：`min_abs_coeff=1e-6, max_weight=8, gradient_engine='rewind', gradient_semantics='approximate_rewind'`。纯 forward 截断可以设置有损参数，但若请求原生梯度且未选择匹配语义则报错。`gradient_semantics='exact'` 与有损截断不兼容（仅在梯度请求时检查，避免阻止无梯度模拟）。
+有损模式仅在 `allow_approximate_finite_diff=True` 且 `diff_method="finite-diff"` 时允许梯度；纯前向可设置 `diff_method=None`。`max_workspace_bytes` 在 Device 构造时显式拒绝。C++ 核心提供的 `max_weight`、`max_terms`、`max_input_contributions` 现由 Device 转发；它们是词数/权重约束，不是完整 RSS 上限。`storage`、`threads`、`gradient_engine`、`gradient_semantics`、原生 `device` 梯度等为后续阶段设计，当前构造函数不接受。M4/M5 的目标接口须随对应里程碑验证后另行公开。
 
-设备构造接受 `wires`（正整数、标签序列或 None）、`shots=None`、文档中列出的选项。拒绝有限 shots、重复 wire、无效阈值、负线程数、未知枚举值。不支持的功能在 preprocess 或 capability 检查中报告；C++ 对 IR 再做防御性校验。用户自定义标签在 Python 侧一次映射为连续 0-based wires。若 device wires 固定则使用其顺序；若未指定则使用 tape 的确定性 wires 顺序。所有 operation、BasisState 与 observable 共用同一映射。
+设备接受固定 wires 或从 tape 推导动态 wires，统一映射为内部连续索引，并在传播前检查原始 tape 所有 wires；拒绝超过 512 wires。只接受开头单个 BasisState、解析 expectation 和已支持的 Pauli observable。原始可微 tape 上的训练 observable 系数在梯度展开前拒绝；固定实系数允许。未知操作/测量、有限 shots、噪声与中途测量显式拒绝。
 
 ### 8.2 Device 方法
 
@@ -376,7 +377,7 @@ M3 固定支持 PennyLane `>=0.45.1,<0.46`；超出范围需另行验证并修�
 | 无损（阈值 0、无 weight 截断） | PennyLane 管理的 parameter-shift、finite-diff；`best` 选择实际可用路径 | 原生 `device`、backprop、adjoint、二阶及原生 JVP/VJP |
 | 有损 | 仅显式 opt-in 的 finite-diff，微分目标为相同序列化日程的近似 forward 函数 | `best`、parameter-shift、原生 `device` 及未声明目标的梯度请求 |
 
-M3 以 preprocess 完成后的有序门序列作为近似函数的规范日程；每个受支持门执行 Apply→Merge→Truncate。保留可训练零角度 rotation；不私自合并/消除门，也不将 Hamiltonian 拆成分别截断的测量。PennyLane 自身分解产生的日程需在同一 tape 内确定，参数链式关系由 PennyLane transforms 管理。实际 Device 实现必须通过公开 `qml.device`/QNode 测试验证此表，不能只凭此文档宣称支持。
+M3 当前以受限递归分解后、送入 native 的有序门序列作为近似函数的规范日程；每个受支持门执行 Apply→Merge→Truncate。保留可训练零角度 rotation；不私自合并/消除门，也不将 Hamiltonian 拆成分别截断的测量。PennyLane 自身分解产生的日程需在同一 tape 内确定，参数链式关系由 PennyLane transforms 管理。实际 Device 通过公开 `qml.device`/QNode 测试逐项验证此表。PennyLane 0.45.1 对广播参数的 gradient transform 返回 NotImplementedError，M3 当前显式保持该限制；广播前向已支持。
 
 ### 8.3 Preprocessing pipeline
 

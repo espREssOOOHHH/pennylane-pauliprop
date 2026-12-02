@@ -32,9 +32,8 @@ def test_native_word_weight() -> None:
         _core.pauli_word_weight("A")
 
 
-def test_public_plugin_discovery_and_execution_boundary() -> None:
+def test_public_plugin_discovery_and_empty_batch() -> None:
     device = qml.device("pauliprop.cpu", wires=["first", 7])
     assert isinstance(device, PauliPropagationDevice)
     assert list(device.wires) == ["first", 7]
-    with pytest.raises(NotImplementedError, match="execution engine"):
-        device.execute(())
+    assert device.execute(()) == ()
