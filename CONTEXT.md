@@ -34,7 +34,7 @@ main/develop 的 PR、必需 CI 和审查保护仍待管理员配置；不可描
 
 ## M3 审查整改（2026-12-02）
 
-本轮修改位于 feature 工作区，基线 `d421bbcf4aa25b20950f1cbeba6792a6dfaa9ea637b648d3228b12c3a13f3569`；完成提交后填写精确修订。审查意见 46–54 的处置见 [M3 边界 ADR](docs/adr/2026-12-02_m3-review-boundaries.md)。
+本轮被测源码提交为 `6ab8f1e`；完整本地检查在提交前同内容工作区执行，提交后源码未变。审查意见 46–54 的处置见 [M3 边界 ADR](docs/adr/2026-12-02_m3-review-boundaries.md)。
 
 | 验收 ID | 当前实现/测试 | 剩余限制 |
 |---|---|---|
@@ -49,4 +49,4 @@ main/develop 的 PR、必需 CI 和审查保护仍待管理员配置；不可描
 | 检查 | 本轮状态 |
 |---|---|
 | `source scripts/dev-env.sh && ./scripts/check.sh` | 通过：42/42 CTest、57/57 pytest、Ruff、clang-format、clang-tidy、native 重建及 Release benchmark smoke |
-| 远端 CI | 本轮提交后验证 |
+| 远端 CI | 已推送；CI 结果待核实 |
