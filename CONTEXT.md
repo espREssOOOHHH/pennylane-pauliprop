@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-02（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M2 第三轮审计整改已合并至 `develop`（合并提交 `745484c`）；当前继续在 `feature/20261202-dev-guidelines` 开发 M3。`main` 不接收日常功能提交。
+更新：2026-12-02（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前继续在 `feature/20261202-dev-guidelines` 开发 M3。`main` 不接收日常功能提交。
 
 ## 阶段与待验收
 
@@ -41,12 +41,12 @@ main/develop 的 PR、必需 CI 和审查保护仍待管理员配置；不可描
 | T09 | 2/4/8/12 wire 结构化 QNode 与 default.qubit 对照；C++ Julia/密集 oracle 保持通过 | 更广随机 Python 电路矩阵可继续扩充 |
 | T15 | 多测量、异构 tape batch、固定系数 Hamiltonian 独立传播；采样等显式拒绝 | 完整生产 batch 性能未优化 |
 | T16 | 插件发现、设备构造与 native 扩展调用测试通过 | 干净 wheel/发布矩阵属 M6 |
-| T17 | RX/RY/RZ、Clifford、BasisState、受限分解、动态/固定 wires、广播前向 | 更广分解及受控参数门待完成 |
-| T18 | Rot 非线性共享参数的 best/shift/finite-diff 梯度、T/SX adjoint 对照、损失有限差分日程测试 | 广播参数 Jacobian 由 PennyLane 0.45.1 transform 抛 NotImplementedError；原生梯度属 M4 |
+| T17 | RX/RY/RZ、Clifford、BasisState、Rot/PhaseShift/T/SX/CRX/CRY/CRZ/Toffoli/CSWAP 受限分解、动态/固定 wires、广播前向 | 更广分解待完成 |
+| T18 | Rot 非线性共享参数的 best/shift/finite-diff 梯度、T/SX adjoint、CRX/CRY/CRZ parameter-shift 对照、损失有限差分日程测试 | 广播参数 Jacobian 由 PennyLane 0.45.1 transform 抛 NotImplementedError；原生梯度属 M4 |
 | T19 | 训练 observable 系数、未知 wires、噪声/MCM、state/sample/counts/variance/density、有限 shots、低层配置负例 | 更多边界矩阵可扩充 |
 | T20 | 固定系数两 wire VQE smoke，能量及梯度对照 default.qubit | 发布级示例与性能基线待完成 |
 
 | 检查 | 本轮状态 |
 |---|---|
-| `source scripts/dev-env.sh && ./scripts/check.sh` | 通过：42/42 CTest、57/57 pytest、Ruff、clang-format、clang-tidy、native 重建及 Release benchmark smoke |
+| `source scripts/dev-env.sh && ./scripts/check.sh` | 通过：本轮受控门扩展后 42/42 CTest、62/62 pytest、Ruff、clang-format、clang-tidy、native 重建及 Release benchmark smoke |
 | 远端 CI | 已推送；CI 结果待核实 |

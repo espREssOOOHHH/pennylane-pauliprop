@@ -22,7 +22,19 @@ _CLIFFORD = {
 }
 _ROTATIONS = {"RX", "RY", "RZ"}
 _NOOPS = {"Identity", "GlobalPhase"}
-_DECOMPOSE = {"Rot", "PhaseShift", "T", "Adjoint(T)", "SX", "Adjoint(SX)"}
+_DECOMPOSE = {
+    "Rot",
+    "PhaseShift",
+    "T",
+    "Adjoint(T)",
+    "SX",
+    "Adjoint(SX)",
+    "CRX",
+    "CRY",
+    "CRZ",
+    "Toffoli",
+    "CSWAP",
+}
 
 
 class PauliPropagationDevice(Device):

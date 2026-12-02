@@ -431,3 +431,37 @@ def test_noise_and_mid_circuit_measurement_are_rejected(operation):
     tape = qml.tape.QuantumScript([operation()], [qml.expval(qml.Z(0))])
     with pytest.raises(ValueError, match="Unsupported operation"):
         device.execute(tape)
+
+
+@pytest.mark.parametrize("gate", [qml.CRX, qml.CRY, qml.CRZ])
+def test_controlled_rotation_forward_and_gradient_match_default_qubit(gate):
+    ours = qml.device("pauliprop.cpu", wires=2)
+    reference = qml.device("default.qubit", wires=2)
+
+    def function(device):
+        @qml.qnode(device, diff_method="parameter-shift")
+        def circuit(theta):
+            qml.H(0)
+            gate(theta, wires=[0, 1])
+            return qml.expval(qml.Z(1))
+
+        return circuit
+
+    theta = qml.numpy.array(0.37, requires_grad=True)
+    actual, expected = function(ours), function(reference)
+    assert actual(theta) == pytest.approx(expected(theta), abs=1e-10)
+    assert qml.grad(actual)(theta) == pytest.approx(qml.grad(expected)(theta), abs=1e-8)
+
+
+@pytest.mark.parametrize("gate", [qml.Toffoli, qml.CSWAP])
+def test_three_wire_decomposition_matches_default_qubit(gate):
+    ours = qml.device("pauliprop.cpu", wires=3)
+    reference = qml.device("default.qubit", wires=3)
+
+    def circuit():
+        qml.H(0)
+        qml.X(1)
+        gate(wires=[0, 1, 2])
+        return qml.expval(qml.Z(2))
+
+    assert qml.QNode(circuit, ours)() == pytest.approx(qml.QNode(circuit, reference)())
