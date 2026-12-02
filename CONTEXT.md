@@ -100,4 +100,4 @@ PennyLane 设备执行与原生微分引擎尚未实现。有限 shots、通用�
 | Release benchmark | 单次 2k–16k 原始数据在 benchmarks/README.md |
 | `python3 scripts/generate_julia_fixture.py --check` | 生成文件与 JSON 一致 |
 | `source scripts/dev-env.sh && ./scripts/check.sh` | 通过：clang-format、clang-tidy、Ruff、native 重建、40/40 CTest、5/5 pytest |
-| 远端 CI | 本次修订推送后核验 |
+| [CI run 46819608670](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46819608670) | `1b3436d7`：Linux x86_64 quality、macOS arm64 quality、Linux ASan/UBSan 三项成功 |
