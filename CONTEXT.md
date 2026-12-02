@@ -66,8 +66,9 @@ T01–T06 测试文件位于 cpp/tests。随机失败上下文包含固定 seed�
 | 固定 Julia propagation fixture（exact 与 `min_abs_coeff=0.2`） | 通过：逐词系数及全零初态 expectation 对照 |
 | 固定 seed 的 mixed-gate dense oracle | 通过：2–12 wires，Clifford 与 PauliRotation 随机组合，对照独立 statevector |
 | `git diff --check` | 通过 |
+| Linux x86_64、macOS arm64 质量检查与 Linux ASan/UBSan 远端 CI | 首次运行 [46815323105](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46815323105) 的 Linux 质量 job 暴露 LLVM18/Catch2 `REQUIRE` 比较分解误报；括号修正提交 `fee79867b0ed448abc425411bd4c004b7fcf3d82b0abaa349afd390159a2f005` 后，[46816476917](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46816476917) 三项全部通过 |
 
-以上是本地 macOS 验证；这次 feature 提交的远端 CI 尚待 GitHub workflow 完成后确认。T15 的 PennyLane 拒绝行为在 M3 设备适配验收，不计作本阶段已通过。
+本地与远端 CI 均已通过。T15 的 PennyLane 拒绝行为在 M3 设备适配验收，不计作本阶段已通过。
 
 远端兼容修正记录：macOS 的 uv 0.11.24 无法取得本机指定的 Python 3.13.18，故 `.python-version` 改为 3.13，与 setup-python 的 minor 基线一致；Linux LLVM18 对 Catch2 3.4 的 REQUIRE 比较分解误报 chained-comparison，使用括号明确布尔表达式，保留该检查启用。修正后两平台的完整检查均通过。Linux 本轮依赖安装耗时5分11秒，实际质量检查40秒。
 
