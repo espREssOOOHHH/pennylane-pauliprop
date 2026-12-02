@@ -204,8 +204,8 @@ void verify_boundary_algebra(std::uint32_t lower_wire) {
 
     const auto round_trip = Word::from_string(lhs.to_string());
     REQUIRE((round_trip == lhs));
-    REQUIRE_FALSE(round_trip < lhs);
-    REQUIRE_FALSE(lhs < round_trip);
+    REQUIRE_FALSE((round_trip < lhs));
+    REQUIRE_FALSE((lhs < round_trip));
     REQUIRE((PauliWordHash<Word>{}(round_trip) == PauliWordHash<Word>{}(lhs)));
     REQUIRE((lhs != rhs));
     REQUIRE(((lhs < rhs) != (rhs < lhs)));
