@@ -2,7 +2,7 @@
 
 - 日期：2026-12-02（Asia/Shanghai）
 - 类型：审查整改 / 设计决策记录
-- 状态：本地实现与验证完成；远端结果见 CONTEXT
+- 状态：本地与双平台远端 CI 已通过；分支保护为管理员待办
 - 版本：0.1
 - 来源：用户提供的 Consolidated Code Review（30 条评论）
 - 相关文档：[SDS](../SDS.md)、[ADR](../adr/2026-12-02_core-contract.md)、[CONTEXT](../../CONTEXT.md)
@@ -20,7 +20,7 @@
 | native Python smoke | 事实 | 缺少绑定时失败；重建后执行真实 C++ PauliWord 逻辑 |
 | 普通/Release/sanitizer 完整 configure/build/test | 事实 | 本地全部通过；精确环境与修订见 CONTEXT |
 | Julia 固定版本 exporter | 事实 | 环境、锁文件、来源与覆盖范围见 reference/julia/README.md |
-| 双平台 GitHub CI | 待验证 | 实际运行状态记录于 CONTEXT，不从本地结果推断 |
+| 双平台 GitHub CI | 事实 | run 46809222601：Linux/macOS quality 与独立 Linux sanitizer 全部通过，精确修订见 CONTEXT |
 
 ## 评论逐项对应
 

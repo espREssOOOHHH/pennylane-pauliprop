@@ -6,11 +6,11 @@
 
 当前为阶段一「基础内核与工程基线」（M0–M2）。工作分支 `feature/20261202-dev-guidelines` 是用户批准的原 `feat-20261202-dev-guidelines` 重命名，沿用已有历史；新建的 `develop` 从 main 初始化。feature 的 PR 目标为 develop。分支改名与 develop 已通过 SSH 推送，旧远端 feature 名已移除；未合并 main/develop。
 
-永久分支 main/develop；独立新工作从 develop 创建 feature，release/hotfix 的来源、目标和回合规则见 AGENTS。公开 GitHub branches API 已核实 main/develop 的 `protected=false`，本任务未启用保护。当前环境有 SSH Git 与公开 API 只读访问，没有 GitHub API 登录；须由管理员在仓库 Settings 配置 PR、必需 CI 检查和审查保护。不得将文档要求描述为已启用的保护。
+永久分支 main/develop；独立新工作从 develop 创建 feature，release/hotfix 的来源、目标和回合规则见 AGENTS。公开 GitHub branches API 已核实 main/develop 的 `protected=false`，本任务未启用保护。Git 推送使用 SSH；用户随后提供了 Edge 的 GitHub 登录会话用于读取 CI 日志。保护仍作为仓库管理员待办：在 Settings 配置 PR、必需 CI 检查和审查保护。不得将文档要求描述为已启用的保护。
 
 ## 里程碑与逐项验收
 
-M0/M1 工程与核心已实现，本地 T01–T06、sanitizer 和固定 Julia baseline 已验证；跨平台验收仍等待远端 CI 确认。M2 尚未开始生产实现。SDS §14 已将完整传播、QNode 和微分分别归回 M2、M3、M4，早期可行性实验不代替对应验收。
+M0/M1 工程与核心已实现，本地 T01–T06、sanitizer、固定 Julia baseline 及 Linux/macOS 远端 CI 已验证；M1 可以退出，进入 M2 的测试先行开发。M2 尚未开始生产实现。SDS §14 已将完整传播、QNode 和微分分别归回 M2、M3、M4，早期可行性实验不代替对应验收。
 
 | ID | 实现状态 | 本地验证状态 | 关联测试 |
 |---|---|---|---|
@@ -45,7 +45,9 @@ T01–T06 测试文件位于 cpp/tests。随机失败上下文包含固定 seed�
 | uv build --wheel | Release wheel 构建通过（本地，不作为 wheel 发布矩阵验收） |
 | clang-format 18.1.8 --dry-run --Werror（所有 C++） | 通过；本地 LLVM 23 格式与 CI 18 基线一致 |
 | git diff --check / uv lock --check | 通过 |
-| Linux x86_64 / macOS arm64 远端 CI | [首轮 run 46808305064](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46808305064)：Linux ASan/UBSan 通过；两平台 quality 失败；[诊断轮 46808802161](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46808802161) 确认 macOS 缺少 Python 3.13.18，Linux LLVM18/Catch2 3.4 断言展开触发 bugprone-chained-comparison 误报。已将 Python 选择固定为3.13 minor，并为 REQUIRE 表达式加括号；完整本地门禁重新通过，等待修正轮 CI |
+| Linux x86_64 / macOS arm64 远端 CI | [run 46809222601](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/46809222601)，被测代码 `3907eb6f3672182761e45aba9410dda7eb7034601a74d021e5c032a66a3cd477`：Linux quality、macOS arm64 quality、独立 Linux ASan/UBSan 三项全部通过；2026-12-02 12:27（Asia/Shanghai）通过 Edge 登录页面核实 |
+
+远端兼容修正记录：macOS 的 uv 0.11.24 无法取得本机指定的 Python 3.13.18，故 `.python-version` 改为 3.13，与 setup-python 的 minor 基线一致；Linux LLVM18 对 Catch2 3.4 的 REQUIRE 比较分解误报 chained-comparison，使用括号明确布尔表达式，保留该检查启用。修正后两平台的完整检查均通过。Linux 本轮依赖安装耗时5分11秒，实际质量检查40秒。
 
 ## 上游参考与已知成本
 
@@ -59,7 +61,7 @@ Sorted dirty add 为同步拒绝溢出而扫描同词累加；dirty size 会构�
 
 ## 下一步
 
-1. 推送本次整改，核实远端 CI；管理员配置 main/develop 的 PR、必需检查和审查保护。
-2. M0/M1 退出后以 TDD 开始 M2 T07–T15：Clifford、PauliRotation、Merge→Truncate、overlap/expectation、诊断和资源失败路径；对照 Julia 与独立矩阵/default.qubit。
+1. 管理员配置 main/develop 的 PR、必需检查和审查保护；本次整改与 CI 已推送并核实。
+2. 以 TDD 开始 M2 T07–T15：Clifford、PauliRotation、Merge→Truncate、overlap/expectation、诊断和资源失败路径；对照 Julia 与独立矩阵/default.qubit。
 
 当前未实现生产电路传播、截断诊断、期望值执行和微分引擎。有限 shots、通用噪声、GPU 与二阶导数仍不属于 v0.1。
