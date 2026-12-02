@@ -1,6 +1,6 @@
 # PennyLane PauliProp
 
-A C++20 sparse Pauli propagation simulator exposed as the PennyLane device `pauliprop.cpu`. The current core implements Pauli algebra, wire mapping, and Hash/Sorted sparse sums. Device discovery works; circuit execution, expectations, and gradients are planned and currently raise `NotImplementedError`.
+A C++20 sparse Pauli propagation simulator exposed as the PennyLane device `pauliprop.cpu`. The standalone C++ core implements Pauli algebra and sparse sums, Clifford and PauliRotation propagation, merge-before-truncate policies, propagation diagnostics, and computational-basis expectations. The PennyLane plugin currently provides device discovery only; `execute`, QNode integration, and gradients remain planned and are not wired to the core yet.
 
 The maintained contract is [docs/SDS.md](docs/SDS.md). See [CONTEXT.md](CONTEXT.md) for acceptance status and revision-specific validation, [AGENTS.md](AGENTS.md) for development rules, and the [four-stage research plan](docs/research/2026-12-01_research-plan.md) for the roadmap.
 
@@ -44,7 +44,9 @@ cmake --build --preset core-test-sanitized
 ctest --preset core-test-sanitized
 ```
 
-Or use `./scripts/check-core.sh core-test core-test-sanitized`. Every test preset fails if it discovers no tests. The CI sanitizer job runs the standalone core with ASan/UBSan independently of the quality matrix.
+Or use `./scripts/check-core.sh core-test core-test-sanitized`. Every test preset fails if it discovers no tests. Local and CI sanitizer builds halt on undefined behavior; the CI sanitizer job runs the standalone core independently of the quality matrix.
+
+The C++ propagation API temporarily defaults to `HashPauliSum`; `SortedPauliSum` remains an explicit reference backend. `max_terms` limits canonical initial terms and each gate's pre-merge nonzero candidates. `max_input_contributions` separately limits raw observable entries, including duplicates. `max_workspace_bytes` is reserved and explicitly rejected. See [the SDS](docs/SDS.md) for truncation and resource semantics, and [the native benchmark](benchmarks/README.md) for the M2 scaling baseline.
 
 For optimized validation and benchmarks:
 

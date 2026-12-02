@@ -6,6 +6,7 @@ option(PAULIPROP_ENABLE_OPENMP "Enable OpenMP parallel kernels when available" O
 option(PAULIPROP_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(PAULIPROP_BUILD_PYTHON "Build the nanobind Python extension" ON)
 option(PAULIPROP_BUILD_TESTS "Build the C++ unit tests" OFF)
+option(PAULIPROP_BUILD_BENCHMARKS "Build native scaling benchmarks" OFF)
 
 add_library(pauliprop_core INTERFACE)
 target_include_directories(
@@ -22,7 +23,7 @@ function(pauliprop_configure_target target)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
         if(PAULIPROP_ENABLE_SANITIZERS)
-            target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
             target_link_options(${target} PRIVATE -fsanitize=address,undefined)
         endif()
     elseif(PAULIPROP_ENABLE_SANITIZERS)
@@ -56,6 +57,12 @@ if(PAULIPROP_BUILD_PYTHON)
     install(TARGETS _core LIBRARY DESTINATION pennylane_pauliprop)
 endif()
 
+if(PAULIPROP_BUILD_BENCHMARKS)
+    add_executable(pauliprop_bench benchmarks/propagation_scaling.cpp)
+    target_link_libraries(pauliprop_bench PRIVATE pauliprop_core)
+    pauliprop_configure_target(pauliprop_bench)
+endif()
+
 install(DIRECTORY cpp/include/ DESTINATION include)
 
 if(PAULIPROP_ENABLE_OPENMP)
@@ -71,6 +78,9 @@ if(PAULIPROP_BUILD_TESTS)
         pauliprop_tests
         cpp/tests/test_toolchain.cpp
         cpp/tests/test_pauli_algebra.cpp
+        cpp/tests/test_clifford.cpp
+        cpp/tests/test_pauli_rotation.cpp
+        cpp/tests/test_propagation.cpp
         cpp/tests/test_pauli_sum.cpp
     )
     target_link_libraries(pauliprop_tests PRIVATE pauliprop_core Catch2::Catch2WithMain)
