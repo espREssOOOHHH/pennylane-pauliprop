@@ -135,3 +135,17 @@ def test_unsupported_initialization_and_sampling_are_rejected():
     samples = qml.tape.QuantumScript([], [qml.sample(wires=0)], shots=10)
     with pytest.raises(ValueError, match="Finite shots"):
         device.execute(samples)
+
+
+def test_parameter_broadcast_restores_result_shape():
+    ours = qml.device("pauliprop.cpu", wires=1)
+    reference = qml.device("default.qubit", wires=1)
+
+    def circuit(theta):
+        qml.RY(theta, wires=0)
+        return qml.expval(qml.Z(0))
+
+    angles = qml.numpy.array([0.1, 0.4, -0.7])
+    actual = qml.QNode(circuit, ours)(angles)
+    expected = qml.QNode(circuit, reference)(angles)
+    assert actual == pytest.approx(expected)

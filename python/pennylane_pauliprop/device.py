@@ -4,6 +4,7 @@ import math
 
 import pennylane as qml
 from pennylane.devices import Device
+from pennylane.transforms.core import CompilePipeline
 
 from . import _core
 
@@ -64,6 +65,13 @@ class PauliPropagationDevice(Device):
     def supports_vjp(self, execution_config=None, circuit=None):
         return False
 
+    def preprocess_transforms(self, execution_config=None):
+        """Expand broadcasted tapes before scalar native serialization."""
+        del execution_config
+        program = CompilePipeline()
+        program.add_transform(qml.transforms.broadcast_expand)
+        return program
+
     def _expand_operation(self, operation, depth=0):
         if operation.name in _CLIFFORD | _ROTATIONS | _NOOPS:
             return [operation]
@@ -79,6 +87,8 @@ class PauliPropagationDevice(Device):
     def _serialize(self, tape):
         if tape.shots:
             raise ValueError("Finite shots are not supported")
+        if tape.batch_size is not None:
+            raise ValueError("Broadcasted tapes must pass through device preprocessing")
         wires = list(self.wires) if self.wires is not None else list(tape.wires)
         if not wires:
             raise ValueError("At least one wire is required")
