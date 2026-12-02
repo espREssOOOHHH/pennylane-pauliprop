@@ -10,7 +10,7 @@
 
 ## 里程碑与逐项验收
 
-M0/M1 工程与核心已实现；本地 T01–T06、sanitizer、固定 Julia baseline 及 Linux/macOS 远端 CI 已验证。M2 原生传播核心现已按 TDD 实现并通过本地完整质量门禁及 ASan/UBSan。PennyLane `execute`/QNode 适配和不支持操作的 Python 侧拒绝测试仍属 M3；M2/M3/M4 的范围按 SDS §14 区分，早期可行性实验不代替验收。
+M0/M1 工程与核心已实现；本地 T01–T06、sanitizer、固定 Julia baseline 及 Linux/macOS 远端 CI 已验证。M2 原生传播核心已实现；审计整改后的完整质量门禁与远端 CI 状态见下方最新验证表。PennyLane `execute`/QNode 适配和不支持操作的 Python 侧拒绝测试仍属 M3；M2/M3/M4 的范围按 SDS §14 区分，早期可行性实验不代替验收。
 
 | ID | 实现状态 | 本地验证状态 | 关联测试 |
 |---|---|---|---|
@@ -78,13 +78,26 @@ T01–T06 测试文件位于 cpp/tests。随机失败上下文包含固定 seed�
 
 实际 instantiate/export 使用隔离 depot `/tmp/pauliprop-julia-depot` 和 `/tmp/julia-1.12.7/bin/julia`；命令为 `JULIA_DEPOT_PATH=/tmp/pauliprop-julia-depot JULIA_NUM_THREADS=1 /tmp/julia-1.12.7/bin/julia --startup-file=no --project=reference/julia reference/julia/export_fixtures.jl`。首次实例化加 `-e 'using Pkg; Pkg.instantiate()'`，可移植复现步骤见 reference/julia/README.md。
 
-16 对代数、4 组跨 limb、RX/RY/RZ/CNOT 逐门无损/截断系数和 expectation，以及 RY(0)/X 零值非零梯度已成功导出；全电路与逐门结果相等，梯度与 parameter shift 相符。三个独立进程输出字节一致（fixture SHA256 `aabac73b383aef629b6ff4ed30f58d67869cc6db6b1c0cd85fa608735f2c9ce5`），Project/Manifest 摘要不变；保留上游 Apache-2.0 LICENSE，固定源码无 NOTICE，未直接复制实现源码。这些是后续 M2/M4 的参考输入，不代表 C++ 已支持传播或微分。
+16 对代数、4 组跨 limb、RX/RY/RZ/CNOT 逐门无损/截断系数和 expectation，以及 RY(0)/X 零值非零梯度已成功导出；全电路与逐门结果相等，梯度与 parameter shift 相符。三个独立进程输出字节一致（fixture SHA256 `aabac73b383aef629b6ff4ed30f58d67869cc6db6b1c0cd85fa608735f2c9ce5`），Project/Manifest 摘要不变；保留上游 Apache-2.0 LICENSE，固定源码无 NOTICE，未直接复制实现源码。逐门传播数据现由生成的 C++ 测试在两种存储后端执行；零 primal/非零梯度数据仍是 M4 的参考，不代表当前已支持微分。
 
-Sorted dirty add 为同步拒绝溢出而扫描同词累加；dirty size 会构造规范化 snapshot。规范化后 for_each_term 不复制词；Hash 遍历顺序未指定。性能尚无 benchmark 结论，M2/M5 按数据优化并保持当前契约。
+Sorted dirty add 为同步拒绝溢出而扫描同词累加；dirty size 会构造规范化 snapshot。规范化后 for_each_term 不复制词；Hash 遍历顺序未指定。M2 基础 Release scaling benchmark 与本机原始数据见 benchmarks/README.md；Sorted 是显式选用的参考后端，默认传播已改为 Hash。宽度特化与完整工作区预算属于 M5。
 
 ## 下一步
 
 1. 管理员配置 main/develop 的 PR、必需检查和审查保护；本次整改与 CI 已推送并核实。
-2. 进入阶段二 M3：把已通过本地验收的 C++ propagation API 接入 PennyLane Device，完成 QuantumScript 预处理、observable/wire 转换、批量执行，并测试不支持操作的显式拒绝；再对照 `default.qubit` 完成端到端验收。
+2. 完成 M2 审计整改验收后进入阶段二 M3：把 C++ propagation API 接入 PennyLane Device，完成 QuantumScript 预处理、observable/wire 转换、批量执行，并测试不支持操作的显式拒绝；再对照 `default.qubit` 完成端到端验收。
 
 PennyLane 设备执行与原生微分引擎尚未实现。有限 shots、通用噪声、GPU 与二阶导数仍不属于 v0.1。
+
+## M2 审计整改（2026-12-02）
+
+审计逐项处置见 [工程记录](docs/research/2026-12-02_audit-remediation.md)。当前更改位于 feature 工作区；被测代码修订为 `3bfb9fd`；完整门禁在该代码的提交前同内容工作区运行，通过后提交未再修改源码。M2 核心已实现，M2 整改本地验证进行中，M3 的 PennyLane default.qubit/T09、Python T15、设备执行及异常转换仍待实现。
+
+| 检查 | 本次结果 |
+|---|---|
+| `cmake --preset core-test && cmake --build --preset core-test && ctest --preset core-test` | 39/39 通过；新增 cross-limb 后由完整门禁覆盖 40/40 |
+| `cmake --preset core-test-sanitized && cmake --build --preset core-test-sanitized && ctest --preset core-test-sanitized` | 40/40 通过，无报告 |
+| Release benchmark | 单次 2k–16k 原始数据在 benchmarks/README.md |
+| `python3 scripts/generate_julia_fixture.py --check` | 生成文件与 JSON 一致 |
+| `source scripts/dev-env.sh && ./scripts/check.sh` | 通过：clang-format、clang-tidy、Ruff、native 重建、40/40 CTest、5/5 pytest |
+| 远端 CI | 本次修订推送后核验 |
