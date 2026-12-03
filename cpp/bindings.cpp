@@ -18,6 +18,8 @@
 namespace {
 using NativeGate = std::tuple<std::string, std::vector<pauliprop::Wire>, pauliprop::Scalar>;
 using NativeTerm = std::pair<std::string, pauliprop::Scalar>;
+using NativeStats = std::tuple<pauliprop::Scalar, pauliprop::Scalar, std::size_t, std::size_t,
+                               std::size_t, std::size_t>;
 
 pauliprop::CliffordGate clifford_gate(std::string_view name) {
     static constexpr std::array<std::pair<std::string_view, pauliprop::CliffordGate>, 10> names{
@@ -77,7 +79,7 @@ pauliprop::Circuit make_circuit(std::uint32_t num_wires,
     return circuit;
 }
 
-std::vector<pauliprop::Scalar> execute_native(
+std::pair<std::vector<pauliprop::Scalar>, std::vector<NativeStats>> execute_native_with_stats(
     std::uint32_t num_wires, const std::vector<pauliprop::Wire>& one_wires,
     const std::vector<NativeGate>& gates, const std::vector<std::vector<NativeTerm>>& observables,
     pauliprop::Scalar min_abs_coeff, std::optional<std::uint32_t> max_weight,
@@ -90,16 +92,32 @@ std::vector<pauliprop::Scalar> execute_native(
     options.max_terms = max_terms;
     options.max_input_contributions = max_input_contributions;
     std::vector<Scalar> results;
+    std::vector<NativeStats> statistics;
     results.reserve(observables.size());
+    statistics.reserve(observables.size());
     for (const auto& measurement : observables) {
         std::vector<Term<PropagationWord>> terms;
         terms.reserve(measurement.size());
         for (const auto& [word, coeff] : measurement) {
             terms.push_back({PropagationWord::from_string(word), coeff});
         }
-        results.push_back(propagate(circuit, terms, options).expectation);
+        const auto result = propagate(circuit, terms, options);
+        results.push_back(result.expectation);
+        const auto& stats = result.stats;
+        statistics.emplace_back(stats.discarded_l1, stats.discarded_l2_squared, stats.peak_terms,
+                                stats.generated_terms, stats.merged_terms, stats.discarded_terms);
     }
-    return results;
+    return {std::move(results), std::move(statistics)};
+}
+
+std::vector<pauliprop::Scalar> execute_native(
+    std::uint32_t num_wires, const std::vector<pauliprop::Wire>& one_wires,
+    const std::vector<NativeGate>& gates, const std::vector<std::vector<NativeTerm>>& observables,
+    pauliprop::Scalar min_abs_coeff, std::optional<std::uint32_t> max_weight,
+    std::optional<std::size_t> max_terms, std::optional<std::size_t> max_input_contributions) {
+    return execute_native_with_stats(num_wires, one_wires, gates, observables, min_abs_coeff,
+                                     max_weight, max_terms, max_input_contributions)
+        .first;
 }
 } // namespace
 
@@ -116,6 +134,8 @@ NB_MODULE(_core, module) {
         [](const std::string& word) { return pauliprop::PauliWord<8>::from_string(word).weight(); },
         "Count non-identity factors in an internal-wire-order Pauli string.");
     module.def("execute_native", &execute_native, "Execute analytic Pauli expectation values.");
+    module.def("execute_native_with_stats", &execute_native_with_stats,
+               "Execute analytic expectations and return per-measurement propagation statistics.");
 }
 // NOLINTEND(bugprone-signed-bitwise, performance-unnecessary-value-param,
 // readability-identifier-length)

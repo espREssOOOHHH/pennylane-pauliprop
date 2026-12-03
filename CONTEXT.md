@@ -8,7 +8,7 @@
 |---|---|---|
 | M0–M1 | 已完成 | T01–T06；代数、存储、Julia 参考环境、工具链 |
 | M2 | 已验收并合入 develop | T07–T15 的 C++ 部分；完整 JSON 驱动逐门及全电路 oracle、多种子差分、基础 benchmark；Linux/macOS quality 与 Linux ASan/UBSan 远端 CI 通过 |
-| M3 | 开发中：首个 analytic Device 执行切片已接 C++ 核心 | T09 的基础 `default.qubit` 对照、T15 的显式拒绝、多测量/BasisState、精确梯度 transform 与有损 finite-diff 策略已有 Python 测试；Rot/PhaseShift/T/SX 的受限分解与深度/门数限制已加入；完整 preprocess、更多门/observable、广播参数已由 preprocess 展开并恢复结果形状；固定系数 VQE smoke、训练系数/配置/wire/非有限输入拒绝测试已加入；完整 T16–T20 仍待完成 |
+| M3 | T16–T20 本地验收完成，远端 CI 待核实 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
 | M4 | 未开始 | T21–T31 原生一阶微分；目前没有 native Jacobian/JVP/VJP |
 | M5 | 未开始 | T32–T34；Sorted 事务式 bulk builder、复用缓冲、窄字宽派发、完整 workspace 预算、仅 expectation 的结果路径 |
 | M6 | 未开始 | T35–T36 发布、wheel/许可/平台矩阵 |
@@ -38,15 +38,16 @@ main/develop 的 PR、必需 CI 和审查保护仍待管理员配置；不可描
 
 | 验收 ID | 当前实现/测试 | 剩余限制 |
 |---|---|---|
-| T09 | 2/4/8/12 wire 结构化 QNode 与 default.qubit 对照；C++ Julia/密集 oracle 保持通过 | 更广随机 Python 电路矩阵可继续扩充 |
-| T15 | 多测量、异构 tape batch、固定系数 Hamiltonian 独立传播；采样等显式拒绝 | 完整生产 batch 性能未优化 |
-| T16 | 插件发现、设备构造与 native 扩展调用测试通过 | 干净 wheel/发布矩阵属 M6 |
-| T17 | RX/RY/RZ、Clifford、BasisState、Rot/PhaseShift/T/SX/CRX/CRY/CRZ/Toffoli/CSWAP 受限分解、动态/固定 wires、广播前向 | 更广分解待完成 |
-| T18 | Rot 非线性共享参数的 best/shift/finite-diff 梯度、T/SX adjoint、CRX/CRY/CRZ parameter-shift 对照、损失有限差分日程测试 | 广播参数 Jacobian 由 PennyLane 0.45.1 transform 抛 NotImplementedError；原生梯度属 M4 |
+| T09 | 2/4/8/12 wire 结构化和固定种子混合门 QNode 与 default.qubit 对照；C++ Julia/密集 oracle 保持通过 | 更广随机矩阵可作为后续强化 |
+| T15 | 多测量、异构 tape batch、固定系数 Hamiltonian 独立传播；采样等显式拒绝 | 生产 batch 性能未优化 |
+| T16 | 插件发现、设备构造、native 调用和隔离环境 wheel 安装执行通过 | 发布平台矩阵属 M6 |
+| T17 | RX/RY/RZ、Clifford、BasisState、Rot/PhaseShift/T/SX/CRX/CRY/CRZ/Toffoli/CSWAP 受限分解、动态/固定 wires、广播前向、空 batch/零测量；tracker 记录批次和每测量 Pauli stats | 更广门表可作为后续扩展 |
+| T18 | Rot 非线性共享参数的 best/shift/finite-diff 梯度、T/SX 与受控/三线复合门 adjoint、CRX/CRY/CRZ parameter-shift 对照、损失有限差分日程测试 | 广播参数 Jacobian 由 PennyLane 0.45.1 transform 抛 NotImplementedError；原生梯度属 M4 |
 | T19 | 训练 observable 系数、未知 wires、噪声/MCM、state/sample/counts/variance/density、有限 shots、低层配置负例 | 更多边界矩阵可扩充 |
-| T20 | 固定系数两 wire VQE smoke，能量及梯度对照 default.qubit；`max_weight` 有损梯度策略回归测试 | 发布级示例与性能基线待完成 |
+| T20 | 固定系数两 wire VQE smoke，能量及梯度对照 default.qubit；`max_weight` 有损梯度策略回归测试；`examples/vqe.py` 十步能量下降 | 性能基线仍待后续强化 |
 
 | 检查 | 本轮状态 |
 |---|---|
-| `source scripts/dev-env.sh && ./scripts/check.sh` | 通过：本轮 `max_weight` 梯度策略修复后 42/42 CTest、63/63 pytest、Ruff、clang-format、clang-tidy、native 重建及 Release benchmark smoke |
-| 远端 CI | 已推送；CI 结果待核实 |
+| `source scripts/dev-env.sh && ./scripts/check.sh` | 本轮改动后 42/42 CTest、75/75 pytest、VQE 示例、Ruff、clang-format、clang-tidy、native 重建及 Release benchmark smoke 通过 |
+| `uv build --wheel` 与临时隔离 venv 安装/插件发现/QNode/tracker smoke | 最终 C++ 统计绑定版本通过，macOS arm64 CPython 3.13 |
+| 远端 CI | 本轮待推送并核实 |

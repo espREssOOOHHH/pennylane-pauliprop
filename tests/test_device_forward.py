@@ -1,5 +1,6 @@
 """Public M3 device execution contract."""
 
+import numpy as np
 import pennylane as qml
 import pytest
 
@@ -485,3 +486,90 @@ def test_three_wire_decomposition_matches_default_qubit(gate):
         return qml.expval(qml.Z(2))
 
     assert qml.QNode(circuit, ours)() == pytest.approx(qml.QNode(circuit, reference)())
+
+
+def test_tracker_counts_tape_executions_without_sampling():
+    device = qml.device("pauliprop.cpu", wires=1)
+    tape = qml.tape.QuantumScript([qml.RY(0.2, 0)], [qml.expval(qml.Z(0))])
+    with qml.Tracker(device) as tracker:
+        assert device.execute(tape) == pytest.approx(qml.numpy.cos(0.2))
+        assert device.execute((tape, tape)) == pytest.approx((qml.numpy.cos(0.2),) * 2)
+        assert device.execute(()) == ()
+    assert tracker.totals["batches"] == 3
+    assert tracker.totals["executions"] == 3
+    assert tracker.history["executions"] == [1, 1, 1]
+    assert tracker.history["batches"] == [1, 1, 1]
+    assert "shots" not in tracker.totals
+    assert "shots" not in tracker.history
+    assert len(tracker.history["pauli_stats"]) == 3
+    assert tracker.history["pauli_stats"][0][0]["generated_terms"] == 2
+    assert tracker.history["pauli_stats"][0][0]["peak_terms"] == 2
+
+
+def test_tracker_keeps_truncation_stats_per_measurement():
+    device = qml.device("pauliprop.cpu", wires=1, max_weight=0)
+    tape = qml.tape.QuantumScript(
+        [qml.RY(0.2, wires=0)],
+        [qml.expval(qml.Z(0)), qml.expval(qml.Identity(0))],
+    )
+    with qml.Tracker(device) as tracker:
+        assert device.execute(tape) == pytest.approx((0.0, 1.0))
+    stats = tracker.history["pauli_stats"][0]
+    assert len(stats) == 2
+    assert stats[0]["discarded_terms"] == 2
+    assert stats[1]["discarded_terms"] == 0
+    assert tracker.totals["executions"] == 1
+
+
+@pytest.mark.parametrize("wires", [2, 4, 8, 12])
+def test_seeded_mixed_gate_circuits_match_default_qubit(wires):
+    rng = np.random.default_rng(20261203 + wires)
+    angle = rng.uniform(-1.0, 1.0, size=7)
+    control = int(rng.integers(0, wires - 1))
+    target = control + 1
+    ours = qml.device("pauliprop.cpu", wires=wires)
+    reference = qml.device("default.qubit", wires=wires)
+
+    def circuit():
+        qml.Rot(*angle[:3], wires=control)
+        qml.H(wires=target)
+        qml.CRX(angle[3], wires=[control, target])
+        qml.CRY(angle[4], wires=[target, control])
+        qml.CNOT(wires=[control, target])
+        qml.RZ(angle[5], wires=target)
+        qml.RY(angle[6], wires=control)
+        return (
+            qml.expval(qml.X(control) @ qml.Y(target)),
+            qml.expval(0.6 * qml.Z(control) - 0.3 * qml.X(target)),
+        )
+
+    assert qml.QNode(circuit, ours)() == pytest.approx(
+        qml.QNode(circuit, reference)(), abs=1e-10, rel=1e-9
+    )
+
+
+def test_empty_batch_and_zero_measurement_tape_shapes():
+    device = qml.device("pauliprop.cpu", wires=1)
+    assert device.execute(()) == ()
+    tape = qml.tape.QuantumScript([qml.RY(0.2, wires=0)], [])
+    assert device.execute(tape) == ()
+    assert device.execute((tape,)) == ((),)
+
+
+@pytest.mark.parametrize("gate", [qml.CRX, qml.CRY, qml.CRZ, qml.Toffoli, qml.CSWAP])
+def test_adjoint_composite_gates_match_default_qubit(gate):
+    wires = 3 if gate in (qml.Toffoli, qml.CSWAP) else 2
+    ours = qml.device("pauliprop.cpu", wires=wires)
+    reference = qml.device("default.qubit", wires=wires)
+
+    def circuit():
+        qml.RY(0.31, wires=0)
+        qml.RX(-0.47, wires=1)
+        if wires == 3:
+            qml.RY(0.59, wires=2)
+            qml.adjoint(gate(wires=range(wires)))
+            return qml.expval(qml.Z(2) + 0.2 * (qml.X(0) @ qml.X(2)))
+        qml.adjoint(gate(0.37, wires=range(wires)))
+        return qml.expval(qml.Z(1) + 0.3 * (qml.X(0) @ qml.Y(1)))
+
+    assert qml.QNode(circuit, ours)() == pytest.approx(qml.QNode(circuit, reference)(), abs=1e-10)

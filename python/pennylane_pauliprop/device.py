@@ -35,6 +35,14 @@ _DECOMPOSE = {
     "Toffoli",
     "CSWAP",
 }
+_STAT_NAMES = (
+    "discarded_l1",
+    "discarded_l2_squared",
+    "peak_terms",
+    "generated_terms",
+    "merged_terms",
+    "discarded_terms",
+)
 
 
 class PauliPropagationDevice(Device):
@@ -148,6 +156,16 @@ class PauliPropagationDevice(Device):
             return [operation]
         if operation.name.startswith("Adjoint(") and depth < 8:
             base = operation.base
+            if base.name.startswith("Adjoint("):
+                return self._expand_operation(base.base, depth + 1)
+            if base.name in _CLIFFORD:
+                if base.name == "S":
+                    return [qml.adjoint(qml.S(wires=base.wires))]
+                if base.name == "Adjoint(S)":
+                    return [qml.S(wires=base.wires)]
+                return [base]
+            if base.name == "Identity":
+                return [base]
             if base.name in _ROTATIONS:
                 return [getattr(qml, base.name)(-base.parameters[0], wires=base.wires)]
             if base.name == "GlobalPhase":
@@ -232,12 +250,31 @@ class PauliPropagationDevice(Device):
         results = []
         for tape in tapes:
             serialized = self._serialize(tape)
-            values = _core.execute_native(
+            arguments = (
                 *serialized,
                 self.min_abs_coeff,
                 self.max_weight,
                 self.max_terms,
                 self.max_input_contributions,
             )
-            results.append(values[0] if len(values) == 1 else tuple(values))
+            if self.tracker.active:
+                values, raw_stats = _core.execute_native_with_stats(*arguments)
+            else:
+                values = _core.execute_native(*arguments)
+            result = values[0] if len(values) == 1 else tuple(values)
+            results.append(result)
+            if self.tracker.active:
+                self.tracker.update(
+                    simulations=1,
+                    executions=1,
+                    results=result,
+                    resources=tape.specs["resources"],
+                    pauli_stats=tuple(
+                        dict(zip(_STAT_NAMES, stats, strict=True)) for stats in raw_stats
+                    ),
+                )
+                self.tracker.record()
+        if self.tracker.active:
+            self.tracker.update(batches=1, batch_len=len(results))
+            self.tracker.record()
         return results[0] if single else tuple(results)
