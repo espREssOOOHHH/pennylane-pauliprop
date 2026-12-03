@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-02（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前继续在 `feature/20261202-dev-guidelines` 开发 M3。`main` 不接收日常功能提交。
+更新：2026-12-03（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前继续在 `feature/20261202-dev-guidelines` 开发 M3。`main` 不接收日常功能提交。
 
 ## 阶段与待验收
 
@@ -44,9 +44,9 @@ main/develop 的 PR、必需 CI 和审查保护仍待管理员配置；不可描
 | T17 | RX/RY/RZ、Clifford、BasisState、Rot/PhaseShift/T/SX/CRX/CRY/CRZ/Toffoli/CSWAP 受限分解、动态/固定 wires、广播前向 | 更广分解待完成 |
 | T18 | Rot 非线性共享参数的 best/shift/finite-diff 梯度、T/SX adjoint、CRX/CRY/CRZ parameter-shift 对照、损失有限差分日程测试 | 广播参数 Jacobian 由 PennyLane 0.45.1 transform 抛 NotImplementedError；原生梯度属 M4 |
 | T19 | 训练 observable 系数、未知 wires、噪声/MCM、state/sample/counts/variance/density、有限 shots、低层配置负例 | 更多边界矩阵可扩充 |
-| T20 | 固定系数两 wire VQE smoke，能量及梯度对照 default.qubit | 发布级示例与性能基线待完成 |
+| T20 | 固定系数两 wire VQE smoke，能量及梯度对照 default.qubit；`max_weight` 有损梯度策略回归测试 | 发布级示例与性能基线待完成 |
 
 | 检查 | 本轮状态 |
 |---|---|
-| `source scripts/dev-env.sh && ./scripts/check.sh` | 通过：本轮受控门扩展后 42/42 CTest、62/62 pytest、Ruff、clang-format、clang-tidy、native 重建及 Release benchmark smoke |
+| `source scripts/dev-env.sh && ./scripts/check.sh` | 通过：本轮 `max_weight` 梯度策略修复后 42/42 CTest、63/63 pytest、Ruff、clang-format、clang-tidy、native 重建及 Release benchmark smoke |
 | 远端 CI | 已推送；CI 结果待核实 |

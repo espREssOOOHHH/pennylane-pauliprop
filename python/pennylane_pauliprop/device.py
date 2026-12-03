@@ -99,7 +99,7 @@ class PauliPropagationDevice(Device):
         method = config.gradient_method
         if method in {"device", "backprop", "adjoint"}:
             raise ValueError("Native or backprop gradients are unavailable in M3")
-        if self.min_abs_coeff > 0 and method is not None:
+        if (self.min_abs_coeff > 0 or self.max_weight is not None) and method is not None:
             if not self.allow_approximate_finite_diff or method not in (
                 "finite-diff",
                 qml.gradients.finite_diff,

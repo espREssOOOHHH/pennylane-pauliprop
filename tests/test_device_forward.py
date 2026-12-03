@@ -120,6 +120,26 @@ def test_lossy_gradient_policy_requires_finite_difference_opt_in():
     assert qml.grad(approximate)(theta) == pytest.approx(-qml.math.sin(0.2), abs=1e-6)
 
 
+def test_weight_truncation_uses_lossy_gradient_policy():
+    from pennylane.devices import ExecutionConfig
+
+    device = qml.device("pauliprop.cpu", wires=2, max_weight=1)
+    tape = qml.tape.QuantumScript([qml.RY(0.2, wires=0)], [qml.expval(qml.Z(0))])
+    for method in ("best", "parameter-shift", qml.gradients.param_shift):
+        with pytest.raises(ValueError, match="finite-diff opt-in"):
+            device.execute(tape, ExecutionConfig(gradient_method=method))
+
+    allowed = qml.device("pauliprop.cpu", wires=2, max_weight=1, allow_approximate_finite_diff=True)
+
+    @qml.qnode(allowed, diff_method="finite-diff")
+    def circuit(theta):
+        qml.RY(theta, wires=0)
+        return qml.expval(qml.Z(0))
+
+    theta = qml.numpy.array(0.2, requires_grad=True)
+    assert qml.grad(circuit)(theta) == pytest.approx(-qml.math.sin(0.2), abs=1e-6)
+
+
 def test_unsupported_initialization_and_sampling_are_rejected():
     device = qml.device("pauliprop.cpu", wires=1)
     late_basis = qml.tape.QuantumScript(
