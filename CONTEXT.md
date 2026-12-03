@@ -8,7 +8,7 @@
 |---|---|---|
 | M0–M1 | 已完成 | T01–T06；代数、存储、Julia 参考环境、工具链 |
 | M2 | 已验收并合入 develop | T07–T15 的 C++ 部分；完整 JSON 驱动逐门及全电路 oracle、多种子差分、基础 benchmark；Linux/macOS quality 与 Linux ASan/UBSan 远端 CI 通过 |
-| M3 | T16–T20 本地验收完成，远端 CI 待核实 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
+| M3 | T16–T20 本地验收完成，远端 CI 通过 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
 | M4 | 未开始 | T21–T31 原生一阶微分；目前没有 native Jacobian/JVP/VJP |
 | M5 | 未开始 | T32–T34；Sorted 事务式 bulk builder、复用缓冲、窄字宽派发、完整 workspace 预算、仅 expectation 的结果路径 |
 | M6 | 未开始 | T35–T36 发布、wheel/许可/平台矩阵 |
@@ -50,4 +50,4 @@ main/develop 的 PR、必需 CI 和审查保护仍待管理员配置；不可描
 |---|---|
 | `source scripts/dev-env.sh && ./scripts/check.sh` | 本轮改动后 42/42 CTest、75/75 pytest、VQE 示例、Ruff、clang-format、clang-tidy、native 重建及 Release benchmark smoke 通过 |
 | `uv build --wheel` 与临时隔离 venv 安装/插件发现/QNode/tracker smoke | 最终 C++ 统计绑定版本通过，macOS arm64 CPython 3.13 |
-| 远端 CI | 本轮待推送并核实 |
+| [CI 47054300947](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47054300947) | `892282c` 的 Linux x86_64/macOS arm64 quality 与 Linux ASan/UBSan 三项成功 |
