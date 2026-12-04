@@ -188,7 +188,7 @@ namespace nb = nanobind;
 // readability-identifier-length)
 NB_MODULE(_core, module) {
     module.doc() = "C++ core bindings for PennyLane Pauli Propagation.";
-    module.attr("__version__") = "0.1.0";
+    module.attr("__version__") = PAULIPROP_VERSION;
     module.def(
         "pauli_word_weight",
         [](const std::string& word) { return pauliprop::PauliWord<8>::from_string(word).weight(); },

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25...4.4)
 
-project(pennylane_pauliprop VERSION 0.1.0 LANGUAGES CXX)
+project(pennylane_pauliprop VERSION 0.0.1 LANGUAGES CXX)
 
 option(PAULIPROP_ENABLE_OPENMP "Enable OpenMP parallel kernels when available" OFF)
 option(PAULIPROP_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -53,6 +53,7 @@ if(PAULIPROP_BUILD_PYTHON)
 
     nanobind_add_module(_core NB_STATIC cpp/bindings.cpp)
     target_link_libraries(_core PRIVATE pauliprop_core)
+    target_compile_definitions(_core PRIVATE PAULIPROP_VERSION="${PROJECT_VERSION}")
     pauliprop_configure_target(_core)
     install(TARGETS _core LIBRARY DESTINATION pennylane_pauliprop)
 endif()

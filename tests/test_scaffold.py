@@ -1,4 +1,4 @@
-from importlib.metadata import entry_points
+from importlib.metadata import entry_points, version
 
 import pennylane as qml
 import pytest
@@ -7,7 +7,7 @@ from pennylane_pauliprop.device import PauliPropagationDevice
 
 
 def test_package_version() -> None:
-    assert __version__ == "0.1.0"
+    assert __version__ == version("pennylane-pauliprop")
 
 
 def test_pennylane_plugin_entry_point() -> None:

@@ -1,66 +1,62 @@
 # PennyLane PauliProp
 
-A C++20 sparse Pauli propagation simulator exposed as the PennyLane device `pauliprop.cpu`. The standalone C++ core implements Pauli algebra and sparse sums, Clifford and PauliRotation propagation, merge-before-truncate policies, propagation diagnostics, and computational-basis expectations. The PennyLane plugin now executes an analytic expectation-value subset through the native core: basic Clifford gates, RX/RY/RZ, initial BasisState, Pauli observables and real Pauli sums. Exact-mode `best`, parameter-shift and finite-diff use PennyLane transforms; native derivatives and broader M3 preprocessing remain under development. Rot, U1/U2/U3, PhaseShift, T, SX, CRX, CRY, CRZ, Toffoli, and CSWAP use bounded decomposition into the native set. PauliRot, MultiRZ, and IsingXX/YY/ZZ each execute as a single native Pauli rotation.
+English | [简体中文](README.zh-CN.md)
 
-The maintained contract is [docs/SDS.md](docs/SDS.md). See [CONTEXT.md](CONTEXT.md) for acceptance status and revision-specific validation, [AGENTS.md](AGENTS.md) for development rules, and the [four-stage research plan](docs/research/2026-12-01_research-plan.md) for the roadmap.
+## Background
 
-## Development setup
+PennyLane PauliProp is a CPU simulator for analytic expectation values of quantum circuits. It brings sparse Pauli propagation, as implemented by [PauliPropagation.jl](https://github.com/SparqleSim/PauliPropagation.jl), to PennyLane through the `pauliprop.cpu` device. The C++ core runs independently of Python and Julia.
 
-| Tool | Baseline |
-|---|---|
-| C++ | C++20; CI uses LLVM 18, local LLVM 23 is additionally checked |
-| CMake / Ninja | CMake >=3.25 (preset schema 6), Ninja >=1.11 |
-| Catch2 | >=3; local 3.16.1; CI native versions appear in package-manager logs |
-| Python | 3.13 in CI; declared range >=3.12,<3.15 |
-| uv | 0.11.24 in CI |
-| Python dependencies / Ruff | exact resolved versions in uv.lock; use --locked |
-| Isolated build dependencies | scikit-build-core 1.1.2, nanobind 3.1.0 pinned in pyproject.toml |
-| Platforms | Linux x86_64 and macOS arm64 CI targets; remote results tracked in CONTEXT |
+The method represents the observable as a weighted sum of Pauli words and walks the circuit backwards in the Heisenberg picture. Each gate updates the Pauli words by conjugation. Equal terms are combined before optional truncation. For computational-basis inputs, terms containing X or Y contribute zero and Z factors determine the sign of the remaining terms. The cost depends on the number of terms generated and retained during propagation.
 
-On macOS install Homebrew dependencies, select LLVM, then build the editable package:
-
-```sh
-brew bundle install --file Brewfile
-source scripts/dev-env.sh
-uv sync --locked --group dev
-./scripts/check.sh
+```mermaid
+flowchart LR
+    A["Circuit and Pauli observable"] --> B["Visit gates in reverse order"]
+    B --> C["Conjugate Pauli terms"]
+    C --> D["Combine equal terms"]
+    D --> E["Optionally truncate"]
+    E -->|More gates| B
+    E -->|Final sum| F["Evaluate against the input basis state"]
 ```
 
-The Brewfile prefers LLVM 18. `dev-env.sh` falls back to an installed unversioned LLVM, and accepts `PAULIPROP_LLVM_PREFIX` for an explicit toolchain. CI fixes the compiler/tooling major and uv version; OS package patch versions can move and are recorded by each run. Linux CI installs clang-18, clang-format-18, clang-tidy-18, CMake, Ninja, Catch2 v3 and ripgrep. OpenMP is optional and off by default.
+## Installation
 
-`check.sh` forces a rebuild and installation of the current native extension before Python tests, then runs Ruff, LLVM clang-format, clang-tidy, C++ tests and pytest. Native smoke tests call actual PauliWord functionality. `uv run --no-sync` prevents a subsequent implicit environment sync from replacing the tested extension.
-
-## Standalone C++ validation
-
-The core needs neither Python nor nanobind. Always configure and build before CTest:
+Use Python 3.12–3.14. Install a compatible wheel from the [GitHub Releases page](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases) if one is available for your platform and Python version.
 
 ```sh
-cmake --preset core-test
-cmake --build --preset core-test
-ctest --preset core-test
-
-cmake --preset core-test-sanitized
-cmake --build --preset core-test-sanitized
-ctest --preset core-test-sanitized
+python -m pip install ./pennylane_pauliprop-*.whl
 ```
 
-Or use `./scripts/check-core.sh core-test core-test-sanitized`. Every test preset fails if it discovers no tests. Local and CI sanitizer builds halt on undefined behavior; the CI sanitizer job runs the standalone core independently of the quality matrix.
-
-The Device exposes `min_abs_coeff`, `max_weight`, `max_terms`, `max_input_contributions`, and explicit approximate finite-difference opt-in. Either a positive `min_abs_coeff` or a configured `max_weight` selects the lossy gradient policy: only explicit finite-diff opt-in is allowed. It rejects `max_workspace_bytes`, native gradients, trainable observable coefficients, unsupported operations, and finite shots. PennyLane 0.45.1 does not support broadcasted-parameter gradients through its transform path; broadcasted forward execution is supported. Its PennyLane tracker records batches, tape executions, results, resources, and per-measurement Pauli propagation statistics without reporting analytic calls as shots. The C++ propagation API temporarily defaults to `HashPauliSum`; `SortedPauliSum` remains an explicit reference backend. `max_terms` limits canonical initial terms and each gate's pre-merge nonzero candidates. `max_input_contributions` limits entries per measurement in the native input. Python counts entries after PennyLane builds its PauliSentence. `max_workspace_bytes` is reserved and explicitly rejected. See [the SDS](docs/SDS.md) for truncation and resource semantics, and [the native benchmark](benchmarks/README.md) for the M2 scaling baseline.
-
-Run the two-wire analytic VQE example with `uv run --no-sync python examples/vqe.py`. It uses parameter-shift through PennyLane and checks that ten gradient steps lower the energy.
-
-For optimized validation and benchmarks:
+To build from source, install a C++20 compiler and CMake 3.25 or newer, then run the following from the source directory. The build backend installs the Python build dependencies.
 
 ```sh
-./scripts/check-core.sh core-test-release
-uv build --wheel
+python -m pip install .
 ```
 
-Developer presets use Debug; wheel builds use Release. Debug timings are unsuitable for performance conclusions. Julia is a development-only reference; the [pinned reference environment and exporter](reference/julia/README.md) do not add a Julia runtime dependency to the package.
+## Python usage
 
-## Branch workflow
+```python
+import pennylane as qml
 
-`main` holds released history; `develop` integrates ongoing work. New independent features start from `origin/develop` as `feature/yyyymmdd-featdescription` and target develop via PR. Follow-up work continues its explicitly identified branch. `release/**` starts at a develop release cutoff, merges to main after validation and back into develop; `hotfix/**` starts from the affected main release and propagates to main, develop and affected release branches. Tag released revisions.
+dev = qml.device("pauliprop.cpu", wires=["control", "target"])
 
-main/develop should require PRs, CI and review. The actual protection configuration and pending actions are recorded in CONTEXT. Commit, push and merge follow task authorization; read-only reviews do not modify the repository. The current feature branch is the explicitly authorized rename of the original initial-development branch.
+@qml.qnode(dev, diff_method=None)
+def circuit(theta):
+    qml.RY(theta, wires="control")
+    qml.CNOT(wires=["control", "target"])
+    return qml.expval(qml.Z("target"))
+
+print(circuit(0.4))  # 0.921060994...
+```
+
+- **Analytic expectation values.** Supports the zero state and initial `BasisState`, real Pauli sums, multiple measurements, and forward parameter broadcasting.
+- **Gate support.** Includes Clifford gates and native Pauli rotations such as `PauliRot`, `MultiRZ`, and `IsingXX/YY/ZZ`. Supported composite gates are decomposed into the native set.
+- **Exact and truncated modes.** Exact propagation is the default. Set `min_abs_coeff` or `max_weight` to enable truncation. PennyLane's tracker exposes per-measurement propagation statistics.
+- **First derivatives.** Exact mode supports PennyLane's parameter-shift and finite-difference transforms. Lossy mode supports finite differences with `allow_approximate_finite_diff=True`. The device supports analytic shots only. Native derivatives, broadcasted-parameter gradients, sampling, and noise are outside the current feature set.
+
+See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
+
+## Software stack and references
+
+- C++20 core, CMake and nanobind for the Python extension, and scikit-build-core for packaging.
+- PennyLane 0.45.x and NumPy 2 for the Python device, with Catch2 and pytest for regression tests.
+- PauliPropagation.jl v0.9.2 is the pinned numerical reference. See the [Julia fixture guide](reference/julia/README.md), [software design specification](docs/SDS.md), and [benchmark guide](benchmarks/README.md).
