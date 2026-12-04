@@ -89,8 +89,14 @@ pauliprop::PropagationWord multiwire_generator(std::uint32_t num_wires, const st
         throw std::invalid_argument("Pauli rotation word and wire counts differ");
     }
     PropagationWord generator{num_wires};
+    std::array<bool, PropagationWord::capacity> seen{};
     for (std::size_t index = 0; index < wires.size(); ++index) {
-        generator.set(wires[index], pauli_for_char(word[index]));
+        const auto wire = wires[index];
+        if (seen[wire]) {
+            throw std::invalid_argument("Pauli rotation requires distinct wires");
+        }
+        seen[wire] = true;
+        generator.set(wire, pauli_for_char(word[index]));
     }
     return generator;
 }

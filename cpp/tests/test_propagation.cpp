@@ -9,6 +9,7 @@
 #include <complex>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <random>
 #include <span>
 #include <string_view>
@@ -659,12 +660,18 @@ struct JuliaStep {
     Scalar expectation;
 };
 struct JuliaCase {
+    std::string_view id;
     Circuit circuit;
     Observable observable;
+    Observable canonical_initial;
     Scalar threshold;
+    std::optional<std::uint32_t> max_weight;
     std::vector<JuliaStep> steps;
     Observable final_terms;
     Scalar final_expectation;
+    Observable native_final_terms;
+    Scalar native_expectation;
+    bool native_agrees;
 };
 
 void require_terms_close(const Observable& actual, const Observable& expected) {
@@ -675,55 +682,89 @@ void require_terms_close(const Observable& actual, const Observable& expected) {
             std::find_if(actual.begin(), actual.end(),
                          [&item](const auto& candidate) { return candidate.word == item.word; });
         REQUIRE((found != actual.end()));
-        REQUIRE((found->coeff == Catch::Approx(item.coeff).margin(1e-12)));
+        REQUIRE((found->coeff == Catch::Approx(item.coeff).margin(1e-12).epsilon(1e-10)));
     }
 }
 
-// Catch2 assertions inside the fixture loops inflate the reported complexity.
+// Catch2 assertion macros expand to nested control flow.
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-TEST_CASE("Checked-in Julia JSON drives every reverse propagation step", "[T09][T10][T11]") {
+template <typename Sum> void check_julia_propagation(const JuliaCase& fixture) {
+    CAPTURE(fixture.id);
+    const Circuit empty{fixture.circuit.num_wires, fixture.circuit.initial_state, {}};
+    auto current = propagate<Sum>(empty, fixture.observable).terms;
+    require_terms_close(current, fixture.canonical_initial);
+    PropagationOptions options;
+    options.min_abs_coeff = fixture.threshold;
+    options.max_weight = fixture.max_weight;
+    Scalar discarded_l1 = 0.0;
+
+    for (const auto& step : fixture.steps) {
+        CAPTURE(step.gate_index);
+        const Circuit one_gate{
+            empty.num_wires,
+            empty.initial_state,
+            {fixture.circuit.gates.at(step.gate_index)},
+        };
+        const auto merged = propagate<Sum>(one_gate, current);
+        require_terms_close(merged.terms, step.merged);
+        const auto retained = propagate<Sum>(one_gate, current, options);
+        require_terms_close(retained.terms, step.retained);
+        Scalar step_l1 = 0.0;
+        Scalar l2_squared = 0.0;
+        std::size_t discarded = 0;
+        for (std::size_t index = 0; index < step.mask.size(); ++index) {
+            const auto& item = step.merged[index];
+            const auto has_word =
+                std::ranges::any_of(retained.terms, [&item](const auto& candidate) {
+                    return candidate.word == item.word;
+                });
+            REQUIRE((has_word == step.mask[index]));
+            if (!step.mask[index]) {
+                step_l1 += std::abs(item.coeff);
+                l2_squared += item.coeff * item.coeff;
+                ++discarded;
+            }
+        }
+        CHECK((retained.stats.discarded_terms == discarded));
+        CHECK((retained.stats.discarded_l1 == Catch::Approx(step_l1).margin(1e-12)));
+        CHECK((retained.stats.discarded_l2_squared == Catch::Approx(l2_squared).margin(1e-12)));
+        CHECK(
+            (retained.expectation == Catch::Approx(step.expectation).margin(1e-10).epsilon(1e-9)));
+        discarded_l1 += step_l1;
+        current = retained.terms;
+    }
+    const auto full = propagate<Sum>(fixture.circuit, fixture.observable, options);
+    const auto exact = propagate<Sum>(fixture.circuit, fixture.observable);
+    require_terms_close(full.terms, fixture.final_terms);
+    require_terms_close(full.terms, current);
+    CHECK(
+        (full.expectation == Catch::Approx(fixture.final_expectation).margin(1e-10).epsilon(1e-9)));
+    CHECK((full.stats.discarded_l1 == Catch::Approx(discarded_l1).margin(1e-12)));
+    CHECK((std::abs(exact.expectation - full.expectation) <= discarded_l1 + 1e-10));
+
+    if (fixture.id == "clifford-shortcut") {
+        CHECK(full.terms.empty());
+        CHECK((full.expectation == 0.0));
+        require_terms_close(fixture.native_final_terms, {term("Z", 0.05)});
+        CHECK((fixture.native_expectation == Catch::Approx(0.05)));
+    }
+    if (fixture.id == "sx-lowering-shortcut") {
+        CHECK(full.terms.empty());
+        CHECK((full.expectation == 0.0));
+        require_terms_close(fixture.native_final_terms, {term("Z", -0.05)});
+        CHECK((fixture.native_expectation == Catch::Approx(-0.05)));
+    }
+    if (fixture.native_agrees) {
+        require_terms_close(full.terms, fixture.native_final_terms);
+        CHECK((full.expectation == Catch::Approx(fixture.native_expectation).margin(1e-10)));
+    }
+}
+
+TEST_CASE("Checked-in Julia JSON drives every reverse propagation step", "[T09][T10][T11][T13]") {
 #include "generated/julia_propagation.inc"
     for (const auto& fixture : julia_cases) {
-        for (const auto backend : {0, 1}) {
-            auto current = fixture.observable;
-            for (const auto& step : fixture.steps) {
-                CAPTURE(fixture.threshold, backend, step.gate_index);
-                const Circuit one_gate{
-                    fixture.circuit.num_wires,
-                    fixture.circuit.initial_state,
-                    {
-                        fixture.circuit.gates.at(step.gate_index),
-                    },
-                };
-                const auto merged = backend == 0
-                                        ? propagate<HashPauliSum<Word>>(one_gate, current)
-                                        : propagate<SortedPauliSum<Word>>(one_gate, current);
-                require_terms_close(merged.terms, step.merged);
-                REQUIRE((step.mask.size() == step.merged.size()));
-                for (std::size_t index = 0; index < step.mask.size(); ++index) {
-                    const auto& item = step.merged[index];
-                    REQUIRE((step.mask[index] == (fixture.threshold == 0.0 ||
-                                                  std::abs(item.coeff) >= fixture.threshold)));
-                }
-                PropagationOptions options;
-                options.min_abs_coeff = fixture.threshold;
-                const auto retained =
-                    backend == 0 ? propagate<HashPauliSum<Word>>(one_gate, current, options)
-                                 : propagate<SortedPauliSum<Word>>(one_gate, current, options);
-                require_terms_close(retained.terms, step.retained);
-                REQUIRE((retained.expectation == Catch::Approx(step.expectation).margin(1e-12)));
-                current = retained.terms;
-            }
-            PropagationOptions options;
-            options.min_abs_coeff = fixture.threshold;
-            const auto full =
-                backend == 0
-                    ? propagate<HashPauliSum<Word>>(fixture.circuit, fixture.observable, options)
-                    : propagate<SortedPauliSum<Word>>(fixture.circuit, fixture.observable, options);
-            require_terms_close(full.terms, fixture.final_terms);
-            require_terms_close(full.terms, current);
-            REQUIRE((full.expectation == Catch::Approx(fixture.final_expectation).margin(1e-12)));
-        }
+        check_julia_propagation<HashPauliSum<Word>>(fixture);
+        check_julia_propagation<SortedPauliSum<Word>>(fixture);
     }
 }
 

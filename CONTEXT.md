@@ -8,7 +8,7 @@
 |---|---|---|
 | M0–M1 | 已完成 | T01–T06；代数、存储、Julia 参考环境、工具链 |
 | M2 | 已验收并合入 develop | T07–T15 的 C++ 部分；完整 JSON 驱动逐门及全电路 oracle、多种子差分、基础 benchmark；Linux/macOS quality 与 Linux ASan/UBSan 远端 CI 通过 |
-| M3 | 第五轮审查整改已通过本地门禁，待复审 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
+| M3 | 前向对照补测已通过本地门禁，远端 CI 待核验 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
 | M4 | 未开始 | T21–T31 原生一阶微分；目前没有 native Jacobian/JVP/VJP |
 | M5 | 未开始 | T32–T34；Sorted 事务式 bulk builder、复用缓冲、窄字宽派发、完整 workspace 预算、仅 expectation 的结果路径 |
 | M6 | 未开始 | T35–T36 发布、wheel/许可/平台矩阵 |
@@ -58,3 +58,15 @@ main/develop 的 PR、必需 CI 和审查保护仍待管理员配置；不可描
 - 56：接入原生 PauliRot、MultiRZ、IsingXX/YY/ZZ 和 U1/U2/U3 分解，对照 default.qubit 验证。
 - 59–64：修复原生空测量与 no-op 校验、无 observable 的期望测量错误，明确 tracker 和资源限制计量，补充非退化回归。GIL 与更广兼容矩阵仍待后续阶段。
 - 本地验证：基于 `1b052fe` 加本节对应改动的工作区，macOS arm64、LLVM 23.1.6、Python 3.13.18、PennyLane 0.45.1。完整 `./scripts/check.sh` 通过，42 项 CTest、109 项 pytest、静态检查、VQE 和 Release benchmark smoke。远端 CI 待验证。
+
+## M3 前向对照（2026-12-04）
+
+| 验收 ID | 本轮覆盖 |
+|---|---|
+| T01–T04 | C++ 读取 Julia 的 16 项单线和 4 项跨字 Pauli 乘积。设备测试检查非排序 wire 标签、BasisState 与 512-wire 稀疏输入 |
+| T07–T15 | 203 个 Julia 前向用例、1,376 个逆序步骤。Hash 和 Sorted 逐门核对归并、掩码、保留项、期望、丢弃计数和范数，另查整条电路与误差界 |
+| T14–T20 | Python 通过真实 native 扩展复用 Julia 电路，验证独立测量、异构 batch、广播和 tracker。复合门及 adjoint 用原始门的 default.qubit 正向结果和独立密集截断对照，有限差分检查独立扰动的门日程 |
+
+Julia 1.12.7 / PauliPropagation.jl v0.9.2 双次导出字节一致，生成数据 drift check 通过。精确和有损模式使用显式阈值与权重。两处实测的 Julia 原生快捷路径差异见 [M3 前向对照 ADR](docs/adr/2026-12-04_m3-forward-parity.md)。原生梯度与其他 Julia 存储后端仍属后续阶段。
+
+本轮验证基于 `37df2bb` 加本节变更的工作区。macOS arm64、Homebrew LLVM 23.1.6、Python 3.13.18、PennyLane 0.45.1 下，`./scripts/check.sh` 通过 43 项 CTest、218 项 pytest、静态检查、VQE 和 Release benchmark 冒烟。Apple Clang 21.0.0 下，`./scripts/check-core.sh core-test-sanitized` 通过 43 项 CTest，无 ASan/UBSan 报告。

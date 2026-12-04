@@ -8,7 +8,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "tests/fixtures/julia/pauliprop_v0.9.2.json"
 TARGET = ROOT / "cpp/tests/generated/julia_propagation.inc"
-ROTATIONS = {"RX": "X", "RY": "Y", "RZ": "Z"}
+CLIFFORD_ARITY = dict.fromkeys(("X", "Y", "Z", "H", "S"), 1) | dict.fromkeys(
+    ("CNOT", "CZ", "SWAP"), 2
+)
+NOOPS = {"Identity", "GlobalPhase"}
 
 
 def require_keys(value, keys, label):
@@ -38,6 +41,41 @@ def validate_terms(terms, wires, label, unique=False):
     return words
 
 
+def validate_wires(targets, wires):
+    if (
+        not isinstance(targets, list)
+        or any(type(wire) is not int or not 0 <= wire < wires for wire in targets)
+        or len(set(targets)) != len(targets)
+    ):
+        raise ValueError("invalid or repeated wire indices")
+
+
+def validate_circuit(circuit, wires, *, source=False):
+    if not isinstance(circuit, list):
+        raise ValueError("expected gate list")
+    for gate in circuit:
+        require_keys(gate, {"name", "wires", "parameter", "generator"}, "gate")
+        targets = gate["wires"]
+        validate_wires(targets, wires)
+        name = gate["name"]
+        generator = gate["generator"]
+        if name == "PauliRot":
+            if (
+                not targets
+                or not isinstance(generator, str)
+                or len(generator) != len(targets)
+                or set(generator) - set("IXYZ")
+            ):
+                raise ValueError("gate: invalid rotation generator")
+            finite_number(gate["parameter"], "gate parameter")
+        else:
+            arity = 1 if source and name == "SX" else CLIFFORD_ARITY.get(name)
+            if name in NOOPS:
+                arity = len(targets) if name == "GlobalPhase" else 0
+            if len(targets) != arity or gate["parameter"] is not None or generator is not None:
+                raise ValueError("gate: invalid static gate")
+
+
 def validate_case(case):
     require_keys(
         case,
@@ -48,7 +86,16 @@ def validate_case(case):
             "min_abs_coeff",
             "steps",
             "final_terms",
-            "expectation_zero",
+            "expectation",
+            "case_id",
+            "oracle_semantics",
+            "native_backend",
+            "native_final_terms",
+            "native_circuit",
+            "native_expectation",
+            "one_bits",
+            "max_weight",
+            "canonical_initial_terms",
         },
         "case",
     )
@@ -61,30 +108,35 @@ def validate_case(case):
     threshold = finite_number(case["min_abs_coeff"], "min_abs_coeff")
     if threshold < 0:
         raise ValueError("case: negative threshold")
-    for gate in case["circuit"]:
-        require_keys(gate, {"name", "wires", "parameter"}, "gate")
-        targets = gate["wires"]
-        if not isinstance(targets, list) or any(
-            isinstance(wire, bool) or not isinstance(wire, int) or not 0 <= wire < wires
-            for wire in targets
-        ):
-            raise ValueError("gate: invalid wires")
-        if gate["name"] in ROTATIONS:
-            if len(targets) != 1:
-                raise ValueError("gate: rotation needs one wire")
-            finite_number(gate["parameter"], "gate parameter")
-        elif gate["name"] == "CNOT":
-            if len(targets) != 2 or targets[0] == targets[1] or gate["parameter"] is not None:
-                raise ValueError("gate: invalid CNOT")
-        else:
-            raise ValueError("gate: unsupported kind")
+    validate_wires(case["one_bits"], wires)
+    weight = case["max_weight"]
+    if weight is not None and (type(weight) is not int or not 0 <= weight <= wires):
+        raise ValueError("invalid max_weight")
+    if case["oracle_semantics"] != "J-SDS" or case["native_backend"] != "PauliSum":
+        raise ValueError("unexpected oracle conventions")
+    if not isinstance(case["case_id"], str) or not case["case_id"]:
+        raise ValueError("invalid case_id")
+    validate_terms(case["canonical_initial_terms"], wires, "canonical initial", unique=True)
+    validate_terms(case["native_final_terms"], wires, "native final", unique=True)
+    finite_number(case["native_expectation"], "native expectation")
+
+    validate_circuit(case["circuit"], wires)
+    validate_circuit(case["native_circuit"], wires, source=True)
     expected_indices = list(reversed(range(len(case["circuit"]))))
     if len(case["steps"]) != len(expected_indices):
         raise ValueError("case: step count does not match circuit")
     for step, expected_index in zip(case["steps"], expected_indices, strict=True):
         require_keys(
             step,
-            {"circuit_gate_index", "merged_terms", "kept_mask", "terms", "expectation_zero"},
+            {
+                "circuit_gate_index",
+                "merged_terms",
+                "kept_mask",
+                "terms",
+                "expectation",
+                "lowered_native_terms",
+                "lowered_native_expectation",
+            },
             "step",
         )
         if step["circuit_gate_index"] != expected_index:
@@ -103,14 +155,32 @@ def validate_case(case):
         kept = [item for item, keep in zip(step["merged_terms"], mask, strict=True) if keep]
         if kept != step["terms"]:
             raise ValueError("step: retained coefficients do not match merged terms")
-        finite_number(step["expectation_zero"], "step expectation")
+        gate = case["circuit"][expected_index]
+        expected_mask = [
+            gate["name"] in NOOPS
+            or (
+                abs(item["coeff"]) >= threshold
+                and (weight is None or sum(letter != "I" for letter in item["word"]) <= weight)
+            )
+            for item in step["merged_terms"]
+        ]
+        if mask != expected_mask:
+            raise ValueError("step: mask does not match SDS predicate")
+        finite_number(step["expectation"], "step expectation")
+        validate_terms(step["lowered_native_terms"], wires, "native step", unique=True)
+        finite_number(step["lowered_native_expectation"], "native step expectation")
     validate_terms(case["final_terms"], wires, "final_terms", unique=True)
     if case["steps"]:
         if case["steps"][-1]["terms"] != case["final_terms"]:
             raise ValueError("case: final terms differ from final step")
-        if case["steps"][-1]["expectation_zero"] != case["expectation_zero"]:
+        if case["steps"][-1]["expectation"] != case["expectation"]:
             raise ValueError("case: final expectation differs from final step")
-    finite_number(case["expectation_zero"], "final expectation")
+        if case["native_circuit"] == case["circuit"] and (
+            case["steps"][-1]["lowered_native_terms"] != case["native_final_terms"]
+            or case["steps"][-1]["lowered_native_expectation"] != case["native_expectation"]
+        ):
+            raise ValueError("case: native final result differs from final step")
+    finite_number(case["expectation"], "final expectation")
 
 
 def term_list(terms):
@@ -119,16 +189,49 @@ def term_list(terms):
 
 def render_gate(gate, wires):
     targets = gate["wires"]
-    if gate["name"] == "CNOT":
-        return f"CliffordOperation{{CliffordGate::CNOT, {{{targets[0]}, {targets[1]}}}}}"
+    name = gate["name"]
+    if name in NOOPS:
+        return f"{name}Operation{{}}"
+    if name in CLIFFORD_ARITY:
+        return f"CliffordOperation{{CliffordGate::{name}, {cpp_list(targets)}}}"
     generator = ["I"] * wires
-    generator[targets[0]] = ROTATIONS[gate["name"]]
+    for wire, letter in zip(targets, gate["generator"], strict=True):
+        generator[wire] = letter
     pauli_word = "".join(generator)
     return f'PauliRotationOperation{{Word::from_string("{pauli_word}"), {gate["parameter"]!r}}}'
 
 
+def cpp_list(values):
+    return "{" + ", ".join(map(str, values)) + "}"
+
+
+def render_algebra(data):
+    rows = ["const std::vector<JuliaProduct> julia_products{"]
+    phases = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+    for record in data["algebra"] + data["multi_limb_algebra"]:
+        lhs, rhs, product = (record[key] for key in ("lhs", "rhs", "product"))
+        wires = len(lhs)
+        validate_terms(
+            [{"word": word, "coeff": 1} for word in (lhs, rhs, product)], wires, "algebra"
+        )
+        phase = record.get("phase_exponent")
+        if phase is None:
+            phase = phases.index((record["phase_real"], record["phase_imag"]))
+        if type(phase) is not int or not 0 <= phase <= 3 or type(record["commutes"]) is not bool:
+            raise ValueError("invalid algebra phase or commutation")
+        weight = record["weight"]
+        if type(weight) is not int or not 0 <= weight <= wires:
+            raise ValueError("invalid algebra weight")
+        commutes = str(record["commutes"]).lower()
+        rows.append(
+            f'    {{"{lhs}", "{rhs}", "{product}", static_cast<pauliprop::Phase>({phase}), '
+            f"{commutes}, {weight}}},"
+        )
+    return rows + ["};"]
+
+
 def generate(data):
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
+    if not isinstance(data, dict) or data.get("schema_version") != 2:
         raise ValueError("unsupported Julia fixture schema version")
     cases = data.get("propagation")
     if not isinstance(cases, list) or not cases:
@@ -136,18 +239,36 @@ def generate(data):
     lines = [
         "// Generated from tests/fixtures/julia/pauliprop_v0.9.2.json.",
         "// Run scripts/generate_julia_fixture.py --check to verify drift.",
-        "const std::vector<JuliaCase> julia_cases{",
+        "std::vector<JuliaCase> julia_cases;",
+        f"julia_cases.reserve({len(cases)});",
     ]
+    case_ids = set()
     for case in cases:
         validate_case(case)
+        if case["case_id"] in case_ids:
+            raise ValueError("duplicate case_id")
+        case_ids.add(case["case_id"])
         wires = case["num_wires"]
         gates = ", ".join(render_gate(gate, wires) for gate in case["circuit"])
+        ones = case["one_bits"]
+        basis = f"BasisState::zero({wires})"
+        if ones:
+            basis = (
+                f"BasisState::from_one_wires({wires}, "
+                f"std::array<std::uint32_t, {len(ones)}>{cpp_list(ones)})"
+            )
+        weight = case["max_weight"]
+        weight_cpp = "std::nullopt" if weight is None else str(weight)
         lines.extend(
             [
-                "    {",
-                f"        Circuit{{{wires}, BasisState::zero({wires}), {{{gates}}}}},",
+                "julia_cases.push_back([] {",
+                "    return JuliaCase{",
+                f"        {json.dumps(case['case_id'])},",
+                f"        Circuit{{{wires}, {basis}, {{{gates}}}}},",
                 f"        {term_list(case['initial_terms'])},",
+                f"        {term_list(case['canonical_initial_terms'])},",
                 f"        {case['min_abs_coeff']!r},",
+                f"        {weight_cpp},",
                 "        {",
             ]
         )
@@ -157,29 +278,50 @@ def generate(data):
             )
             lines.append(
                 f"            {{{step['circuit_gate_index']}, {term_list(step['merged_terms'])}, "
-                f"{mask}, {term_list(step['terms'])}, {step['expectation_zero']!r}}},"
+                f"{mask}, {term_list(step['terms'])}, {step['expectation']!r}}},"
             )
         lines.extend(
             [
                 "        },",
                 f"        {term_list(case['final_terms'])},",
-                f"        {case['expectation_zero']!r},",
-                "    },",
+                f"        {case['expectation']!r},",
+                f"        {term_list(case['native_final_terms'])},",
+                f"        {case['native_expectation']!r},",
+                f"        {str(case['final_terms'] == case['native_final_terms']).lower()},",
+                "    };",
+                "}());",
             ]
         )
-    lines.append("};")
+    merge = data["merge_truncate"]
+    merge_case = next((case for case in cases if case["case_id"] == "merge-raw-input"), None)
+    if merge_case is None or (
+        merge_case["initial_terms"] != merge["contributions"]
+        or merge_case["canonical_initial_terms"] != merge["merged_terms"]
+        or merge_case["min_abs_coeff"] != merge["min_abs_coeff"]
+        or merge_case["steps"][0]["kept_mask"] != merge["kept_mask"]
+        or merge_case["final_terms"] != merge["terms"]
+        or merge_case["expectation"] != merge["expectation_zero"]
+    ):
+        raise ValueError("standalone merge fixture differs from consumed propagation case")
     return "\n".join(lines) + "\n"
+
+
+def generate_algebra(data):
+    return "// Generated from the pinned Julia fixture.\n" + "\n".join(render_algebra(data)) + "\n"
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    content = generate(json.loads(SOURCE.read_text()))
-    if args.check:
-        if not TARGET.exists() or TARGET.read_text() != content:
-            raise SystemExit(
-                "Julia C++ fixture drift: regenerate scripts/generate_julia_fixture.py"
-            )
-    else:
-        TARGET.write_text(content)
+    data = json.loads(SOURCE.read_text())
+    outputs = {
+        TARGET: generate(data),
+        TARGET.with_name("julia_algebra.inc"): generate_algebra(data),
+    }
+    for target, content in outputs.items():
+        if args.check:
+            if not target.exists() or target.read_text() != content:
+                raise SystemExit(f"Julia fixture drift: regenerate {target.name}")
+        else:
+            target.write_text(content)

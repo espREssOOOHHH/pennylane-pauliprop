@@ -48,8 +48,9 @@ shasum -a 256 reference/julia/Project.toml reference/julia/Manifest.toml > /tmp/
 cmp /tmp/pauliprop-lock.before /tmp/pauliprop-lock.after
 ```
 
-The exporter also asserts that stepping through individual gates gives exactly
-the same canonical result as one complete upstream circuit propagation. The
+When the native and lowered schedules match, the exporter asserts that
+stepping through individual native gates gives the same canonical result as
+one complete upstream propagation. The
 zero-primal gradient fixture is checked against the expected value and a
 parameter-shift calculation. This validates the exported reference, and does
 not establish that the C++ propagation or gradient implementation exists.
@@ -57,26 +58,39 @@ not establish that the C++ propagation or gradient implementation exists.
 ## Fixture schema and scope
 
 [`tests/fixtures/julia/pauliprop_v0.9.2.json`](../../tests/fixtures/julia/pauliprop_v0.9.2.json)
-contains:
+contains 203 forward cases and 1,376 reverse steps, plus the algebra and
+gradient records. Its forward cases carry raw contributions, the canonical
+initial map, computational basis one-bit indices, ordered gates, truncation
+settings, and both reference semantics:
 
-- All sixteen one-wire products, exact global phase exponent `k` in `i^k`,
-  commutation, and product weight (M1/T01–T02).
-- Multi-limb products at wires 63/64, 127/128, 255/256, and 510/511 (M1/T03).
-- A two-wire RX/RY/RZ/CNOT circuit with fixed parameters, both exact propagation
-  and coefficient threshold `0.2`. Each Heisenberg step records the original
-  circuit gate index, merged coefficients, a keep mask aligned with those terms,
-  retained coefficients, and the `|00>` expectation (future M2/T07–T13 oracle).
-- A separate merge-before-truncate case including duplicate accumulation,
-  cancellation, and coefficients exactly on the `0.01` threshold.
-- An untruncated RY(0)/X example whose expectation is zero and derivative is one,
-  using upstream `rewindgradient`, cross-checked with parameter shift. This
-  prepares the M4 gradient regression without changing M1 acceptance scope.
+- **J-SDS** runs each gate in untruncated Julia and applies the SDS coefficient
+  and weight mask to the merged map. Identity and GlobalPhase preserve the map.
+  Both C++ storage backends check the merged and retained maps, actual keep
+  decisions, expectation, discarded terms and norms, and full-circuit result.
+- **Native Julia** runs unmodified `PauliSum` propagation at the same settings.
+  The fixture records the native maps for the lowered circuit and the direct
+  native result for the specified native circuit. The C++ tests explicitly
+  reproduce the two documented shortcut differences and validate the matching
+  final maps where the reference results coincide.
 
-All coefficients are FP64, execution uses one Julia thread, and the exporter
-sets `min_abs_coeff` explicitly. Exact zero coefficients are omitted in canonical
-term lists. Other small floating-point coefficients are retained in exact mode;
-consumers should use the SDS numerical tolerance when comparing coefficients.
-Fixtures are small deterministic baselines, not a complete M2/M4 acceptance suite.
+The cases include fixed-seed mixed circuits at 2/4/8/12 wires, wide sparse
+rotations and reversed CNOTs through 512 wires, Clifford products, ordered Pauli
+rotation generators, merge-before-truncate, binary-exact threshold neighbors,
+and independent versus combined measurements. The 16 one-wire products and
+four wide products are consumed by the C++ algebra test. The existing
+zero-primal Rewind fixture remains available for M4.
+
+Python integration tests execute Julia-derived circuits against the installed
+native extension. They also use PennyLane's exact simulator and independent
+dense conjugation for device-side compound and adjoint schedules. See
+[the M3 parity decision](../../docs/adr/2026-12-04_m3-forward-parity.md) for the
+intentional differences.
+
+Coefficients and rotation angles are FP64, Julia runs single-threaded, and
+options are explicit. In particular, special angles use the serialized FP64
+value instead of Julia's symbolic irrational constants.
+Exact zero coefficients are omitted from canonical maps. Other small
+floating-point coefficients are retained.
 
 ## Wire, phase, and ordering conventions
 

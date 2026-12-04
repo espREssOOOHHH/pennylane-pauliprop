@@ -62,47 +62,161 @@ function boundary_fixture(wires, lower_wire)
             commutes=commutes(left, right), weight=countweight(product))
 end
 
-const CIRCUIT = [PauliRotation(:X, 1), PauliRotation(:Y, 2),
-                 PauliRotation(:Z, 1), CliffordGate(:CNOT, [1, 2])]
-const PARAMETERS = [0.37, -0.41, 0.23]
-const GATE_DESCRIPTIONS = [(name="RX", wires=[0], parameter=PARAMETERS[1]),
-                           (name="RY", wires=[1], parameter=PARAMETERS[2]),
-                           (name="RZ", wires=[0], parameter=PARAMETERS[3]),
-                           (name="CNOT", wires=[0, 1], parameter=nothing)]
+rotation(generator, wires, parameter) =
+    (name="PauliRot", wires=wires, parameter=Float64(parameter), generator=generator)
+clifford(name, wires) = (name=name, wires=wires, parameter=nothing, generator=nothing)
+observable(terms) = [(word=word, coeff=coeff) for (word, coeff) in terms]
 
-initial_sum() = PauliSum([pauli_string("ZI"), pauli_string("IX", 0.5),
-                          pauli_string("ZZ", 0.25), pauli_string("XI", 0.4)])
-
-function propagation_fixture(threshold)
-    current = initial_sum()
-    steps = []
-    for gate_index in reverse(eachindex(CIRCUIT))
-        gate = CIRCUIT[gate_index]
-        parameter = GATE_DESCRIPTIONS[gate_index].parameter
-        # A one-gate Heisenberg call records U† O U. Truncation is deliberately
-        # performed separately so the fixture contains merged pre-truncation terms.
-        merged = if isnothing(parameter)
-            propagate(gate, current; min_abs_coeff=0.0, thread=false)
-        else
-            propagate(gate, current, parameter; min_abs_coeff=0.0, thread=false)
-        end
-        current = deepcopy(merged)
-        truncate!(current; min_abs_coeff=threshold, thread=false)
-        merged_terms = canonical_terms(merged)
-        kept_words = Set(term.word for term in canonical_terms(current))
-        push!(steps, (circuit_gate_index=gate_index - 1,
-                      merged_terms=merged_terms,
-                      kept_mask=[term.word in kept_words for term in merged_terms],
-                      terms=canonical_terms(current),
-                      expectation_zero=overlapwithzero(current)))
+function julia_gate(gate)
+    wires = gate.wires .+ 1
+    if gate.name == "PauliRot"
+        return PauliRotation(Symbol.(collect(string(c) for c in gate.generator)), wires, gate.parameter)
+    elseif gate.name in ("Identity", "GlobalPhase")
+        return nothing
     end
-    direct = propagate(CIRCUIT, initial_sum(), PARAMETERS;
-                       min_abs_coeff=threshold, thread=false)
-    @assert canonical_terms(direct) == canonical_terms(current)
-    return (num_wires=2, circuit=GATE_DESCRIPTIONS, parameters=PARAMETERS,
-            initial_terms=canonical_terms(initial_sum()), min_abs_coeff=threshold,
-            steps=steps, final_terms=canonical_terms(current),
-            expectation_zero=overlapwithzero(current))
+    return CliffordGate(Symbol(gate.name), wires)
+end
+
+function propagation_fixture(id, n, circuit, contributions, threshold=0.0, weight=nothing;
+                             one_bits=Int[], native_circuit=circuit)
+    initial = PauliSum([pauli_string(t.word, t.coeff) for t in contributions])
+    current = initial
+    native = initial
+    steps = []
+    gates = julia_gate.(circuit)
+    native_weight = isnothing(weight) ? Inf : weight
+    expectation(sum) = isempty(one_bits) ? overlapwithzero(sum) :
+        overlapwithcomputational(sum, one_bits .+ 1)
+    for gate_index in reverse(eachindex(circuit))
+        gate = gates[gate_index]
+        merged = isnothing(gate) ? deepcopy(current) :
+            propagate(gate, current; min_abs_coeff=0.0, max_weight=Inf, thread=false)
+        current = deepcopy(merged)
+        if !isnothing(gate)
+            truncate!((term, coeff) -> abs(coeff) < threshold ||
+                      countweight(term) > native_weight, current; thread=false)
+            native = propagate(gate, native; min_abs_coeff=threshold,
+                               max_weight=native_weight, thread=false)
+        end
+        merged_terms = canonical_terms(merged)
+        retained = canonical_terms(current)
+        kept_words = Set(t.word for t in retained)
+        push!(steps, (circuit_gate_index=gate_index - 1, merged_terms=merged_terms,
+                      kept_mask=[t.word in kept_words for t in merged_terms],
+                      terms=retained, expectation=expectation(current),
+                      lowered_native_terms=canonical_terms(native), lowered_native_expectation=expectation(native)))
+    end
+    native_gates = filter(!isnothing, julia_gate.(native_circuit))
+    direct = isempty(native_gates) ? initial : propagate(native_gates, initial;
+        min_abs_coeff=threshold, max_weight=native_weight, thread=false)
+    if native_circuit == circuit
+        @assert canonical_terms(direct) == canonical_terms(native) id
+    end
+    return (case_id=id, oracle_semantics="J-SDS", native_backend="PauliSum",
+            num_wires=n, one_bits=one_bits, circuit=circuit, native_circuit=native_circuit,
+            initial_terms=contributions,
+            canonical_initial_terms=canonical_terms(initial), min_abs_coeff=threshold,
+            max_weight=weight, steps=steps, final_terms=canonical_terms(current),
+            expectation=expectation(current), native_final_terms=canonical_terms(direct),
+            native_expectation=expectation(direct))
+end
+
+function word_at(n, pairs...)
+    letters = fill('I', n)
+    for (wire, letter) in pairs
+        letters[wire + 1] = letter
+    end
+    return String(letters)
+end
+
+function forward_cases()
+    base = [rotation("X", [0], .37), rotation("Y", [1], -.41),
+            rotation("Z", [0], .23), clifford("CNOT", [0,1])]
+    obs = observable(["ZI"=>1., "IX"=>.5, "ZZ"=>.25, "XI"=>.4])
+    cases = NamedTuple[propagation_fixture("original-exact", 2, base, obs),
+             propagation_fixture("original-threshold", 2, base, obs, .2)]
+    add(id, n, circuit, terms, threshold=0., weight=nothing; one_bits=Int[]) =
+        push!(cases, propagation_fixture(id, n, circuit, observable(terms),
+                                         threshold, weight; one_bits))
+    for (id, gate) in [("clifford-shortcut", clifford("H", [0])),
+                       ("clifford-weight", clifford("H", [0])),
+                       ("commuting-rotation", rotation("Z", [0], .37)),
+                       ("identity", clifford("Identity", Int[])),
+                       ("global-phase", clifford("GlobalPhase", Int[])),
+                       ("zero-angle", rotation("X", [0], 0.)),
+                       ("all-identity-generator", rotation("I", [0], .37))]
+        add(id, 1, [gate], [((startswith(id, "clifford") ? "X" : "Z"))=>.05],
+            .1, id == "clifford-weight" ? 1 : nothing)
+    end
+    add("empty-basis", 3, [], ["XII"=>2., "IYI"=>3., "ZII"=>.5, "IIZ"=>-.25,
+        "ZIZ"=>.75, "III"=>.2], .8, 0; one_bits=[0,2])
+    commuting = ["II"=>.05, "ZI"=>.1, "IZ"=>-.1, "ZZ"=>.4, "XX"=>.03]
+    for (mode, threshold, weight) in [("exact", 0., nothing), ("coeff", .1, nothing),
+                                       ("weight", 0., 1), ("both", .1, 1), ("zero", .1, 0)]
+        add("commuting-mask-$mode", 2, [rotation("ZZ", [0,1], .37)],
+            commuting, threshold, weight)
+    end
+    add("binary-threshold", 3, [rotation("Z", [0], .37)],
+        ["ZII"=>.125, "IZI"=>-.125, "IIZ"=>prevfloat(.125), "ZZI"=>-prevfloat(.125),
+         "IZZ"=>nextfloat(.125), "ZIZ"=>-nextfloat(.125)], .125, 3)
+    add("gate-created-collision", 1, [rotation("Y", [0], pi/4)], ["X"=>.009,"Z"=>.009], .01)
+    merge_case = merge_truncate_fixture()
+    push!(cases, propagation_fixture("merge-raw-input", 2, [rotation("X", [0], 0.)],
+                                     merge_case.contributions, merge_case.min_abs_coeff))
+    for name in ("X", "Y", "Z", "H", "S"), letter in "IXYZ"
+        add("clifford-$name-$letter", 1, [clifford(name, [0])], [string(letter)=>1.])
+    end
+    for name in ("CNOT", "CZ", "SWAP"), left in "IXYZ", right in "IXYZ"
+        add("clifford-$name-$left$right", 2, [clifford(name, [1,0])],
+            [string(left, right)=>1.])
+    end
+    for generator in ("XX", "YY", "ZZ", "XY", "XYZ", "XIY"), angle in (-.4, 0., pi/2, pi)
+        n = length(generator)
+        add("rotation-$generator-$angle", n, [rotation(generator, reverse(collect(0:n-1)), angle)],
+            [word_at(n, 0=>'Z')=>.75, word_at(n, n-1=>'Y')=>-.25])
+    end
+    push!(cases, propagation_fixture("sx-lowering-shortcut", 1,
+        [rotation("Z", [0], pi/2), rotation("Y", [0], pi/2),
+         rotation("Z", [0], -pi/2), clifford("GlobalPhase", [0])],
+        observable(["Y"=>.05]), .1; native_circuit=[clifford("SX", [0])]))
+    add("weight-decrease", 2, [clifford("CNOT", [0,1])], ["ZZ"=>1.], 0., 1; one_bits=[1])
+    add("weight-increase", 2, [clifford("CNOT", [0,1])], ["XI"=>1.], 0., 1)
+    add("ordered-xy", 2, [rotation("XY", [1,0], .4)], ["ZI"=>1.])
+    add("rotation-fusion-witness", 1, [rotation("Y", [0], pi/4), rotation("Y", [0], -pi/4)],
+        ["Z"=>1.], .8)
+    add("independent-single", 1, [clifford("Z", [0])], ["Z"=>.006], .01, 1)
+    add("merged-measurement", 1, [clifford("Z", [0])], ["Z"=>.006,"Z"=>.006], .01, 1)
+    for (n, lo) in [(33,31), (65,63), (129,127), (257,255), (512,447), (512,510)]
+        hi = lo + 1
+        for weight in (nothing, 1)
+            add("wide-rotation-$lo-$weight", n, [rotation("XX", [lo,hi], .4)],
+                [word_at(n, hi=>'Z')=>1.], 0., weight; one_bits=[hi])
+        end
+        add("wide-reversed-cnot-$lo", n, [clifford("CNOT", [hi,lo])],
+            [word_at(n, lo=>'Y')=>.75, word_at(n, lo=>'Z')=>1.]; one_bits=[hi])
+    end
+    for n in (2,4,8,12)
+        chain = vcat([rotation("Y", [j], .1+.03*j) for j in 0:n-1],
+                     [clifford("CNOT", [j,j+1]) for j in 0:n-2])
+        add("all-active-chain-$n", n, chain, [word_at(n, n-1=>'Z')=>1.]; one_bits=[0])
+        # Deterministic angle sets exported explicitly so consumers need no shared RNG.
+        for seed in (17,43)
+            mixed = vcat([rotation("Y", [j], (mod(seed*(j+1),19)-9)*.067) for j in 0:n-1],
+                         [clifford("CZ", [j+1,j]) for j in 0:n-2],
+                         [rotation(isodd(j) ? "YY" : "XY", [j+1,j],
+                                   (mod(seed+j*7,13)-6)*.083) for j in 0:n-2],
+                         [clifford("CNOT", [n-1,0])])
+            measurements = ([word_at(n, 0=>'Z')=>.7, word_at(n, n-1=>'X')=>-.3],
+                            [word_at(n, 0=>'Y', n-1=>'Y')=>.35, word_at(n, n-1=>'Z')=>-.8])
+            for (i, terms) in enumerate(measurements)
+                for (mode, eps, w) in [("exact", 0., nothing), ("coeff", .07, nothing),
+                                       ("weight", 0., 2), ("both", .07, 2)]
+                    add("mixed-$n-$seed-$i-$mode", n, mixed, terms, eps, w; one_bits=[0])
+                end
+            end
+        end
+    end
+    return cases
 end
 
 function merge_truncate_fixture()
@@ -139,7 +253,7 @@ function gradient_fixture()
 end
 
 fixture = (
-    schema_version=1,
+    schema_version=2,
     provenance=(upstream="https://github.com/SparqleSim/PauliPropagation.jl",
                 tag="v0.9.2", commit=UPSTREAM_COMMIT, julia_version=string(VERSION),
                 json_version=string(pkgversion(JSON)),
@@ -156,7 +270,7 @@ fixture = (
     algebra=algebra_fixture(),
     multi_limb_algebra=[boundary_fixture(65, 63), boundary_fixture(129, 127),
                         boundary_fixture(257, 255), boundary_fixture(512, 510)],
-    propagation=[propagation_fixture(0.0), propagation_fixture(0.2)],
+    propagation=forward_cases(),
     merge_truncate=merge_truncate_fixture(),
     zero_primal_nonzero_gradient=gradient_fixture(),
 )
@@ -164,6 +278,35 @@ fixture = (
 output = isempty(ARGS) ? DEFAULT_OUTPUT : abspath(only(ARGS))
 mkpath(dirname(output))
 open(output, "w") do io
-    JSON.print(io, fixture, 2)
+    println(io, "{")
+    for (key, value) in pairs(fixture)
+        print(io, "  ", JSON.json(string(key)), ": ")
+        if key == :propagation
+            println(io, "[")
+            for (index, case) in enumerate(value)
+                println(io, "    {")
+                for (field, entry) in pairs(case)
+                    print(io, "      ", JSON.json(string(field)), ": ")
+                    if field == :steps
+                        println(io, "[")
+                        for (step_index, step) in enumerate(entry)
+                            println(io, "        ", JSON.json(step),
+                                    step_index == length(entry) ? "" : ",")
+                        end
+                        print(io, "      ]")
+                    else
+                        print(io, JSON.json(entry))
+                    end
+                    println(io, field == last(keys(case)) ? "" : ",")
+                end
+                println(io, index == length(value) ? "    }" : "    },")
+            end
+            print(io, "  ]")
+        else
+            JSON.print(io, value, 2)
+        end
+        println(io, key == last(keys(fixture)) ? "" : ",")
+    end
+    println(io, "}")
 end
 println(output)

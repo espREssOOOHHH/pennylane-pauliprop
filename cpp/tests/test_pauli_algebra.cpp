@@ -367,3 +367,26 @@ TEST_CASE("Pauli strings and arbitrary wire labels round trip without endian ass
     REQUIRE_THROWS_AS(sparse_integer_labels.index_of(18), std::out_of_range);
 }
 // NOLINTEND(readability-function-cognitive-complexity)
+
+TEST_CASE("Pinned Julia products preserve phase, commutation and weight", "[T01][T02][T03]") {
+    struct JuliaProduct {
+        std::string_view lhs;
+        std::string_view rhs;
+        std::string_view product;
+        pauliprop::Phase phase;
+        bool commutes;
+        std::uint32_t weight;
+    };
+#include "generated/julia_algebra.inc"
+    using Word = pauliprop::PauliWord<8>;
+    for (const auto& fixture : julia_products) {
+        CAPTURE(fixture.lhs, fixture.rhs);
+        const auto lhs = Word::from_string(fixture.lhs);
+        const auto rhs = Word::from_string(fixture.rhs);
+        const auto product = pauliprop::multiply(lhs, rhs);
+        CHECK((product.word == Word::from_string(fixture.product)));
+        CHECK((product.phase == fixture.phase));
+        CHECK((pauliprop::commutes(lhs, rhs) == fixture.commutes));
+        CHECK((product.word.weight() == fixture.weight));
+    }
+}
