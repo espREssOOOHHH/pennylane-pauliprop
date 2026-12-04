@@ -1,0 +1,62 @@
+# PennyLane PauliProp
+
+English | [简体中文](README.zh-CN.md)
+
+## Background
+
+PennyLane PauliProp is a CPU simulator for analytic expectation values of quantum circuits. It brings sparse Pauli propagation, as implemented by [PauliPropagation.jl](https://github.com/SparqleSim/PauliPropagation.jl), to PennyLane through the `pauliprop.cpu` device. The C++ core runs independently of Python and Julia.
+
+The method represents the observable as a weighted sum of Pauli words and walks the circuit backwards in the Heisenberg picture. Each gate updates the Pauli words by conjugation. Equal terms are combined before optional truncation. For computational-basis inputs, terms containing X or Y contribute zero and Z factors determine the sign of the remaining terms. The cost depends on the number of terms generated and retained during propagation.
+
+```mermaid
+flowchart LR
+    A["Circuit and Pauli observable"] --> B["Visit gates in reverse order"]
+    B --> C["Conjugate Pauli terms"]
+    C --> D["Combine equal terms"]
+    D --> E["Optionally truncate"]
+    E -->|More gates| B
+    E -->|Final sum| F["Evaluate against the input basis state"]
+```
+
+## Installation
+
+Use Python 3.12–3.14. Install a compatible wheel from the [GitHub Releases page](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases) if one is available for your platform and Python version.
+
+```sh
+python -m pip install ./pennylane_pauliprop-*.whl
+```
+
+To build from source, install a C++20 compiler and CMake 3.25 or newer, then run the following from the source directory. The build backend installs the Python build dependencies.
+
+```sh
+python -m pip install .
+```
+
+## Python usage
+
+```python
+import pennylane as qml
+
+dev = qml.device("pauliprop.cpu", wires=["control", "target"])
+
+@qml.qnode(dev, diff_method=None)
+def circuit(theta):
+    qml.RY(theta, wires="control")
+    qml.CNOT(wires=["control", "target"])
+    return qml.expval(qml.Z("target"))
+
+print(circuit(0.4))  # 0.921060994...
+```
+
+- **Analytic expectation values.** Supports the zero state and initial `BasisState`, real Pauli sums, multiple measurements, and forward parameter broadcasting.
+- **Gate support.** Includes Clifford gates and native Pauli rotations such as `PauliRot`, `MultiRZ`, and `IsingXX/YY/ZZ`. Supported composite gates are decomposed into the native set.
+- **Exact and truncated modes.** Exact propagation is the default. Set `min_abs_coeff` or `max_weight` to enable truncation. PennyLane's tracker exposes per-measurement propagation statistics.
+- **First derivatives.** Exact mode supports PennyLane's parameter-shift and finite-difference transforms. Lossy mode supports finite differences with `allow_approximate_finite_diff=True`. The device supports analytic shots only. Native derivatives, broadcasted-parameter gradients, sampling, and noise are outside the current feature set.
+
+See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
+
+## Software stack and references
+
+- C++20 core, CMake and nanobind for the Python extension, and scikit-build-core for packaging.
+- PennyLane 0.45.x and NumPy 2 for the Python device, with Catch2 and pytest for regression tests.
+- PauliPropagation.jl v0.9.2 is the pinned numerical reference. See the [Julia fixture guide](reference/julia/README.md), [software design specification](docs/SDS.md), and [benchmark guide](benchmarks/README.md).

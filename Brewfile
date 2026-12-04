@@ -1,0 +1,5 @@
+brew "catch2"
+brew "google-benchmark"
+brew "libomp"
+brew "llvm@18"
+brew "ripgrep"
