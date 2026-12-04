@@ -5,10 +5,10 @@
 | 文档属性 | 值 |
 |---|---|
 | 文档编号 | PP-SDS-001 |
-| 版本 | 0.1.1-draft |
+| 版本 | 0.1.2-draft |
 | 日期 | 2026-12-04 |
-| 软件版本 | 0.0.1 |
-| 状态 | Proposed — 待 PoC 验证及设计评审 |
+| 软件版本 | 0.0.2 |
+| 状态 | M3 前向基线已完成，M4 原生梯度待实现 |
 | 项目暂定名 | `pennylane-pauliprop` |
 | C++ 核心库 | `libpauliprop` |
 | Device 名称 | `pauliprop.cpu` |
@@ -421,7 +421,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pennylane-pauliprop"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = ["pennylane>=0.45.1,<0.46"]
 
 [project.entry-points."pennylane.plugins"]

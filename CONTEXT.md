@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-04（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前继续在 `feature/20261202-dev-guidelines` 开发 M3。`main` 不接收日常功能提交。
+更新：2026-12-04（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前工作分支为 `feature/20261202-dev-guidelines`，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
 
 ## 阶段与待验收
 
@@ -8,8 +8,8 @@
 |---|---|---|
 | M0–M1 | 已完成 | T01–T06；代数、存储、Julia 参考环境、工具链 |
 | M2 | 已验收并合入 develop | T07–T15 的 C++ 部分；完整 JSON 驱动逐门及全电路 oracle、多种子差分、基础 benchmark；Linux/macOS quality 与 Linux ASan/UBSan 远端 CI 通过 |
-| M3 | 前向对照补测已通过本地门禁，远端 CI 待核验 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
-| M4 | 未开始 | T21–T31 原生一阶微分；目前没有 native Jacobian/JVP/VJP |
+| M3 | 已完成并纳入 v0.0.1 发布基线 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
+| M4 | v0.0.2 的下一阶段，尚未开始实现 | T21–T31 原生一阶微分；目前没有 native Jacobian/JVP/VJP |
 | M5 | 未开始 | T32–T34；Sorted 事务式 bulk builder、复用缓冲、窄字宽派发、完整 workspace 预算、仅 expectation 的结果路径 |
 | M6 | 未开始 | T35–T36 发布、wheel/许可/平台矩阵 |
 
@@ -30,7 +30,7 @@ M2 被测源码提交为 `e80572d`；完整质量检查在提交前同内容工�
 
 ## 仓库管理与参考
 
-main/develop 的 PR、必需 CI 和审查保护仍待管理员配置；不可描述为已启用。M2 合并已完成；M3 新增开发继续留在 feature，使用 SSH 推送。上游 Julia 环境固定 PauliPropagation.jl v0.9.2；fixture 来源与重现命令见 [reference/julia/README](reference/julia/README.md)。旧的逐次验证、机器临时路径和诊断见 [M2 历史记录](docs/research/2026-12-02_m2-history.md)。
+main/develop 的 PR、必需 CI 和审查保护仍待管理员配置；不可描述为已启用。M0–M3 已同步到 develop，后续功能继续在 feature 开发并使用 SSH 推送。上游 Julia 环境固定 PauliPropagation.jl v0.9.2；fixture 来源与重现命令见 [reference/julia/README](reference/julia/README.md)。旧的逐次验证、机器临时路径和诊断见 [M2 历史记录](docs/research/2026-12-02_m2-history.md)。
 
 ## M3 审查整改（2026-12-02）
 
@@ -70,3 +70,9 @@ main/develop 的 PR、必需 CI 和审查保护仍待管理员配置；不可描
 Julia 1.12.7 / PauliPropagation.jl v0.9.2 双次导出字节一致，生成数据 drift check 通过。精确和有损模式使用显式阈值与权重。两处实测的 Julia 原生快捷路径差异见 [M3 前向对照 ADR](docs/adr/2026-12-04_m3-forward-parity.md)。原生梯度与其他 Julia 存储后端仍属后续阶段。
 
 本轮验证基于 `37df2bb` 加本节变更的工作区。macOS arm64、Homebrew LLVM 23.1.6、Python 3.13.18、PennyLane 0.45.1 下，`./scripts/check.sh` 通过 43 项 CTest、218 项 pytest、静态检查、VQE 和 Release benchmark 冒烟。Apple Clang 21.0.0 下，`./scripts/check-core.sh core-test-sanitized` 通过 43 项 CTest，无 ASan/UBSan 报告。
+
+## 版本交接（2026-12-04）
+
+- 双语文档和 v0.0.1 版本基线已同步到 `develop`（`ea1cece`）。`main` 的 [v0.0.1 Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.1) 指向发布提交 `a2b0349`，附带源码包和 macOS arm64 wheel。
+- 发布 wheel 在 macOS arm64 / CPython 3.12 独立环境中通过 218 项 pytest、版本一致性和 README QNode 检查。
+- feature 的 v0.0.2 从 M3 基线开始，下一步按 SDS 的 M4/T21–T31 开发及验证原生一阶微分。版本升级后本地 218 项 pytest 通过，远端 CI 待核验。
