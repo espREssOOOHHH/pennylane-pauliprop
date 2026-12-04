@@ -253,6 +253,133 @@ def test_fixed_observable_coefficient_is_allowed():
     assert qml.grad(circuit)(x) == pytest.approx(-0.4 * qml.math.sin(0.2))
 
 
+def test_explicit_numeric_observable_trainable_slot_is_rejected_before_transforms():
+    from pennylane.devices import ExecutionConfig
+
+    device = qml.device("pauliprop.cpu", wires=1)
+    tape = qml.tape.QuantumScript([], [qml.expval(0.4 * qml.Z(0))], trainable_params=[0])
+    with pytest.raises(ValueError, match="trainable observable"):
+        device.setup_execution_config(ExecutionConfig(gradient_method="finite-diff"), tape)
+    assert device.execute(tape) == pytest.approx(0.4)
+    with pytest.raises(ValueError, match="trainable observable"):
+        qml.execute((tape,), device, diff_method="finite-diff")
+    assert qml.execute((tape,), device, diff_method=None) == pytest.approx((0.4,))
+
+
+@pytest.mark.parametrize("invalid", ["False", "0", 1, None])
+def test_approximate_finite_diff_opt_in_requires_bool(invalid):
+    with pytest.raises(ValueError, match="boolean"):
+        qml.device(
+            "pauliprop.cpu",
+            wires=1,
+            min_abs_coeff=0.1,
+            allow_approximate_finite_diff=invalid,
+        )
+
+
+@pytest.mark.parametrize("method", ["finite-diff", qml.gradients.finite_diff])
+def test_finite_diff_order_is_first_order_only(method):
+    from pennylane.devices import ExecutionConfig
+
+    device = qml.device("pauliprop.cpu", wires=1)
+    with pytest.raises(ValueError, match="first-order"):
+        device.setup_execution_config(
+            ExecutionConfig(
+                gradient_method=method,
+                gradient_keyword_arguments={"n": 2, "approx_order": 2},
+            )
+        )
+    device.setup_execution_config(
+        ExecutionConfig(
+            gradient_method=method,
+            gradient_keyword_arguments={"n": 1, "approx_order": 2},
+        )
+    )
+
+
+def test_qnode_rejects_second_order_finite_diff_recipe():
+    device = qml.device("pauliprop.cpu", wires=1)
+
+    @qml.qnode(
+        device,
+        diff_method="finite-diff",
+        gradient_kwargs={"n": 2, "h": 1e-3, "strategy": "center", "approx_order": 2},
+    )
+    def circuit(theta):
+        qml.RY(theta, wires=0)
+        return qml.expval(qml.Z(0))
+
+    with pytest.raises(ValueError, match="first-order"):
+        qml.grad(circuit)(qml.numpy.array(0.3, requires_grad=True))
+
+
+@pytest.mark.parametrize(
+    "gate",
+    [
+        lambda theta: qml.PauliRot(theta, "XY", wires=[0, 1]),
+        lambda theta: qml.MultiRZ(theta, wires=[0, 1]),
+        lambda theta: qml.IsingXX(theta, wires=[0, 1]),
+        lambda theta: qml.IsingYY(theta, wires=[0, 1]),
+        lambda theta: qml.IsingZZ(theta, wires=[0, 1]),
+    ],
+)
+def test_native_multiwire_rotations_match_default_qubit_forward_and_gradient(gate):
+    ours = qml.device("pauliprop.cpu", wires=2)
+    reference = qml.device("default.qubit", wires=2)
+
+    def function(device):
+        @qml.qnode(device, diff_method="parameter-shift")
+        def circuit(theta):
+            qml.RY(0.3, wires=0)
+            qml.RX(-0.4, wires=1)
+            gate(theta)
+            return qml.expval(qml.Z(0) + 0.2 * (qml.X(0) @ qml.Y(1)))
+
+        return circuit
+
+    angle = qml.numpy.array(0.37, requires_grad=True)
+    actual, expected = function(ours), function(reference)
+    assert actual(angle) == pytest.approx(expected(angle), abs=1e-10)
+    assert qml.grad(actual)(angle) == pytest.approx(qml.grad(expected)(angle), abs=1e-8)
+
+
+@pytest.mark.parametrize(
+    "gate",
+    [
+        lambda theta: qml.PauliRot(theta, "XI", wires=[0, 1]),
+        lambda theta: qml.MultiRZ(theta, wires=[0, 1]),
+        lambda theta: qml.IsingXX(theta, wires=[0, 1]),
+        lambda theta: qml.IsingYY(theta, wires=[0, 1]),
+        lambda theta: qml.IsingZZ(theta, wires=[0, 1]),
+    ],
+)
+def test_adjoint_multiwire_rotations_match_default_qubit(gate):
+    ours = qml.device("pauliprop.cpu", wires=2)
+    reference = qml.device("default.qubit", wires=2)
+
+    def circuit():
+        qml.RY(0.3, wires=0)
+        qml.RX(-0.4, wires=1)
+        qml.adjoint(gate(0.37))
+        return qml.expval(qml.Y(0) @ qml.Z(1))
+
+    assert qml.QNode(circuit, ours)() == pytest.approx(qml.QNode(circuit, reference)(), abs=1e-10)
+
+
+@pytest.mark.parametrize("gate", [qml.U1, qml.U2, qml.U3])
+def test_u_gate_decomposition_matches_default_qubit(gate):
+    angles = {qml.U1: (0.37,), qml.U2: (0.2, -0.3), qml.U3: (0.3, 0.2, -0.4)}[gate]
+    ours = qml.device("pauliprop.cpu", wires=1)
+    reference = qml.device("default.qubit", wires=1)
+
+    def circuit():
+        qml.H(0)
+        gate(*angles, wires=0)
+        return qml.expval(qml.Y(0))
+
+    assert qml.QNode(circuit, ours)() == pytest.approx(qml.QNode(circuit, reference)())
+
+
 def test_direct_config_rejects_native_and_higher_order():
     from pennylane.devices import ExecutionConfig
 
@@ -305,6 +432,15 @@ def test_device_resource_limits_reach_native_core():
             qml.device("pauliprop.cpu", wires=1, **{name: -1})
     with pytest.raises(ValueError, match="workspace"):
         qml.device("pauliprop.cpu", wires=1, max_workspace_bytes=0)
+
+
+def test_python_contribution_limit_counts_canonical_pauli_entries():
+    device = qml.device("pauliprop.cpu", wires=1, max_input_contributions=1)
+    combined = qml.tape.QuantumScript([], [qml.expval(0.4 * qml.Z(0) + 0.6 * qml.Z(0))])
+    assert device.execute(combined) == pytest.approx(1.0)
+    distinct = qml.tape.QuantumScript([], [qml.expval(qml.Z(0) + qml.X(0))])
+    with pytest.raises(ValueError, match="max_input_contributions"):
+        device.execute(distinct)
 
 
 def test_heterogeneous_tape_batch_and_broadcast_measurements():
@@ -474,6 +610,87 @@ def test_controlled_rotation_forward_and_gradient_match_default_qubit(gate):
     assert qml.grad(actual)(theta) == pytest.approx(qml.grad(expected)(theta), abs=1e-8)
 
 
+def test_crz_phase_and_gradient_have_nonzero_analytic_reference():
+    device = qml.device("pauliprop.cpu", wires=2)
+
+    @qml.qnode(device, diff_method="parameter-shift")
+    def circuit(theta):
+        qml.H(0)
+        qml.H(1)
+        qml.CRZ(theta, wires=[0, 1])
+        return qml.expval(qml.X(1))
+
+    theta = qml.numpy.array(0.37, requires_grad=True)
+    assert circuit(theta) == pytest.approx((1 + qml.numpy.cos(theta)) / 2, abs=1e-10)
+    assert qml.grad(circuit)(theta) == pytest.approx(-qml.numpy.sin(theta) / 2, abs=1e-9)
+
+
+def test_sx_adjoint_rotation_direction_is_observable():
+    device = qml.device("pauliprop.cpu", wires=1)
+    positive = qml.tape.QuantumScript([qml.adjoint(qml.SX(0))], [qml.expval(qml.Y(0))])
+    negative = qml.tape.QuantumScript([qml.SX(0)], [qml.expval(qml.Y(0))])
+    assert device.execute(positive) == pytest.approx(1.0)
+    assert device.execute(negative) == pytest.approx(-1.0)
+
+
+def test_multiwire_rotation_is_one_native_truncation_step():
+    device = qml.device("pauliprop.cpu", wires=2, max_weight=0)
+    tape = qml.tape.QuantumScript([qml.PauliRot(0.0, "XX", wires=[0, 1])], [qml.expval(qml.Z(0))])
+    assert len(device._serialize(tape)[2]) == 1
+    assert device.execute(tape) == pytest.approx(0.0)
+
+
+def test_lossy_finite_diff_uses_full_stable_schedule_with_real_discard(monkeypatch):
+    from pennylane_pauliprop import _core
+
+    original = _core.execute_native
+    schedules = []
+
+    def recorded(*args):
+        schedules.append(
+            (
+                args[0],
+                tuple(args[1]),
+                tuple((name, tuple(wires)) for name, wires, _ in args[2]),
+                tuple(tuple(terms) for terms in args[3]),
+                args[4:],
+            )
+        )
+        return original(*args)
+
+    monkeypatch.setattr(_core, "execute_native", recorded)
+    device = qml.device(
+        "pauliprop.cpu",
+        wires=2,
+        min_abs_coeff=0.1,
+        allow_approximate_finite_diff=True,
+    )
+    hamiltonian = 0.6 * qml.Z(0) + 0.2 * qml.X(1)
+
+    def function(method, h=None):
+        kwargs = {"gradient_kwargs": {"h": h}} if h is not None else {}
+
+        @qml.qnode(device, diff_method=method, **kwargs)
+        def circuit(theta):
+            qml.RY(theta, wires=0)
+            qml.CRY(0.4 * theta, wires=[0, 1])
+            return qml.expval(hamiltonian)
+
+        return circuit
+
+    forward = function(None)
+    with qml.Tracker(device) as tracker:
+        forward(0.7)
+    assert tracker.history["pauli_stats"][0][0]["discarded_l1"] > 0
+    for h in (1e-3, 1e-4, 1e-5):
+        theta = qml.numpy.array(0.7, requires_grad=True)
+        actual = qml.grad(function("finite-diff", h))(theta)
+        central = (forward(0.7 + h) - forward(0.7 - h)) / (2 * h)
+        assert actual == pytest.approx(central, abs=1e-3)
+    assert len(schedules) > 6
+    assert len(set(schedules)) == 1
+
+
 @pytest.mark.parametrize("gate", [qml.Toffoli, qml.CSWAP])
 def test_three_wire_decomposition_matches_default_qubit(gate):
     ours = qml.device("pauliprop.cpu", wires=3)
@@ -497,6 +714,9 @@ def test_tracker_counts_tape_executions_without_sampling():
         assert device.execute(()) == ()
     assert tracker.totals["batches"] == 3
     assert tracker.totals["executions"] == 3
+    assert tracker.totals["tape_executions"] == 3
+    assert tracker.totals["native_propagations"] == 3
+    assert tracker.totals["native_gate_count"] == 3
     assert tracker.history["executions"] == [1, 1, 1]
     assert tracker.history["batches"] == [1, 1, 1]
     assert "shots" not in tracker.totals
@@ -518,6 +738,14 @@ def test_tracker_keeps_truncation_stats_per_measurement():
     assert len(stats) == 2
     assert stats[0]["discarded_terms"] == 2
     assert stats[1]["discarded_terms"] == 0
+    assert stats[0]["discarded_l1"] == pytest.approx(
+        abs(qml.numpy.cos(0.2)) + abs(qml.numpy.sin(0.2))
+    )
+    assert stats[0]["discarded_l2_squared"] == pytest.approx(1.0)
+    assert stats[0]["peak_terms"] == 2
+    assert stats[0]["generated_terms"] == 2
+    assert stats[0]["merged_terms"] == 0
+    assert tracker.totals["native_propagations"] == 2
     assert tracker.totals["executions"] == 1
 
 
@@ -548,12 +776,59 @@ def test_seeded_mixed_gate_circuits_match_default_qubit(wires):
     )
 
 
+def test_four_active_wires_and_two_measurements_match_default_qubit():
+    ours = qml.device("pauliprop.cpu", wires=4)
+    reference = qml.device("default.qubit", wires=4)
+
+    def function(device):
+        @qml.qnode(device, diff_method="parameter-shift")
+        def circuit(theta):
+            for wire, angle in enumerate((0.23, -0.37, 0.41, -0.19)):
+                qml.RY(angle, wires=wire)
+            qml.CNOT(wires=[0, 1])
+            qml.CNOT(wires=[2, 3])
+            qml.PauliRot(theta, "XYZI", wires=[0, 1, 2, 3])
+            qml.IsingYY(-0.3 * theta, wires=[1, 2])
+            return qml.expval(qml.Z(0) @ qml.X(2)), qml.expval(qml.Y(1) @ qml.Z(3))
+
+        return circuit
+
+    theta = qml.numpy.array(0.27, requires_grad=True)
+    actual, expected = function(ours), function(reference)
+    assert np.asarray(actual(theta), dtype=float) == pytest.approx(
+        np.asarray(expected(theta), dtype=float), abs=1e-10
+    )
+    assert np.asarray(qml.jacobian(lambda x: qml.numpy.stack(actual(x)))(theta)) == pytest.approx(
+        np.asarray(qml.jacobian(lambda x: qml.numpy.stack(expected(x)))(theta)), abs=1e-8
+    )
+
+
 def test_empty_batch_and_zero_measurement_tape_shapes():
     device = qml.device("pauliprop.cpu", wires=1)
     assert device.execute(()) == ()
     tape = qml.tape.QuantumScript([qml.RY(0.2, wires=0)], [])
     assert device.execute(tape) == ()
     assert device.execute((tape,)) == ((),)
+
+
+def test_eigenvalue_only_expectation_is_rejected_explicitly():
+    device = qml.device("pauliprop.cpu", wires=1)
+    measurement = qml.measurements.ExpectationMP(wires=[0], eigvals=[1.0, -1.0])
+    tape = qml.tape.QuantumScript([], [measurement])
+    with pytest.raises(ValueError, match="Pauli-representable observable"):
+        device.execute(tape)
+
+
+def test_original_tape_rejects_unsupported_operation_before_gradient_expansion():
+    from pennylane.devices import ExecutionConfig
+
+    device = qml.device("pauliprop.cpu", wires=1)
+    tape = qml.tape.QuantumScript(
+        [qml.QubitUnitary([[0, 1], [1, 0]], wires=0), qml.RY(0.3, wires=0)],
+        [qml.expval(qml.Z(0))],
+    )
+    with pytest.raises(ValueError, match="Unsupported operation"):
+        device.setup_execution_config(ExecutionConfig(gradient_method="finite-diff"), tape)
 
 
 @pytest.mark.parametrize("gate", [qml.CRX, qml.CRY, qml.CRZ, qml.Toffoli, qml.CSWAP])

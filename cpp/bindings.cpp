@@ -8,7 +8,9 @@
 #include <nanobind/stl/vector.h>
 
 #include <array>
+#include <cmath>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -54,6 +56,45 @@ pauliprop::Pauli rotation_pauli(std::string_view name) {
     return pauliprop::Pauli::Z;
 }
 
+pauliprop::Pauli pauli_for_char(char value) {
+    switch (value) {
+    case 'I':
+        return pauliprop::Pauli::I;
+    case 'X':
+        return pauliprop::Pauli::X;
+    case 'Y':
+        return pauliprop::Pauli::Y;
+    case 'Z':
+        return pauliprop::Pauli::Z;
+    default:
+        throw std::invalid_argument("Pauli rotation word must contain only I, X, Y, Z");
+    }
+}
+
+pauliprop::PropagationWord multiwire_generator(std::uint32_t num_wires, const std::string& name,
+                                               const std::vector<pauliprop::Wire>& wires) {
+    using namespace pauliprop;
+    std::string word;
+    if (name == "MultiRZ") {
+        word.assign(wires.size(), 'Z');
+    } else if (name.starts_with("Ising")) {
+        if (wires.size() != 2) {
+            throw std::invalid_argument("Ising rotation requires two wires");
+        }
+        word.assign(2, name.back());
+    } else {
+        word = name.substr(std::string{"PauliRot:"}.size());
+    }
+    if (word.size() != wires.size()) {
+        throw std::invalid_argument("Pauli rotation word and wire counts differ");
+    }
+    PropagationWord generator{num_wires};
+    for (std::size_t index = 0; index < wires.size(); ++index) {
+        generator.set(wires[index], pauli_for_char(word[index]));
+    }
+    return generator;
+}
+
 pauliprop::Circuit make_circuit(std::uint32_t num_wires,
                                 const std::vector<pauliprop::Wire>& one_wires,
                                 const std::vector<NativeGate>& gates) {
@@ -61,6 +102,14 @@ pauliprop::Circuit make_circuit(std::uint32_t num_wires,
     Circuit circuit{num_wires, BasisState::from_one_wires(num_wires, one_wires), {}};
     circuit.gates.reserve(gates.size());
     for (const auto& [name, wires, angle] : gates) {
+        if (!std::isfinite(angle)) {
+            throw std::invalid_argument("Native gate angle must be finite");
+        }
+        for (const auto wire : wires) {
+            if (wire >= num_wires) {
+                throw std::invalid_argument("Native gate wire index is out of range");
+            }
+        }
         if (name == "Identity") {
             circuit.gates.emplace_back(IdentityOperation{});
         } else if (name == "GlobalPhase") {
@@ -71,6 +120,10 @@ pauliprop::Circuit make_circuit(std::uint32_t num_wires,
             }
             PropagationWord generator{num_wires};
             generator.set(wires.front(), rotation_pauli(name));
+            circuit.gates.emplace_back(PauliRotationOperation{generator, angle});
+        } else if (name == "MultiRZ" || name == "IsingXX" || name == "IsingYY" ||
+                   name == "IsingZZ" || name.starts_with("PauliRot:")) {
+            const auto generator = multiwire_generator(num_wires, name, wires);
             circuit.gates.emplace_back(PauliRotationOperation{generator, angle});
         } else {
             circuit.gates.emplace_back(CliffordOperation{clifford_gate(name), wires});
@@ -91,6 +144,7 @@ std::pair<std::vector<pauliprop::Scalar>, std::vector<NativeStats>> execute_nati
     options.max_weight = max_weight;
     options.max_terms = max_terms;
     options.max_input_contributions = max_input_contributions;
+    propagation_detail::validate_circuit(circuit, options);
     std::vector<Scalar> results;
     std::vector<NativeStats> statistics;
     results.reserve(observables.size());

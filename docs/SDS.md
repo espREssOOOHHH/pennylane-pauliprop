@@ -395,6 +395,10 @@ validate_shots / mcm / wires
 
 Observable 使用 PennyLane Pauli representation，允许实系数 PauliWord、Sum、Prod、SProd、Hamiltonian；拒绝 `pauli_rep=None` 或无法安全转换的 observable，拒绝可训练系数。Hadamard 若能转换为固定实系数 X/Z 组合可支持。每个测量的 PauliSum 先 canonicalize 再传播。近似模式不自动将多个测量合并或先拆 Hamiltonian 再分别传播；两者会改变截断程序。
 
+M3 在配置阶段验证框架传入的原始 tape，在序列化阶段再次检查输入并进行数值 lowering。PennyLane 0.45.1 的 `qml.execute` 配置钩子只收到批次首个 tape；低层微分调用者须对每个原始 tape 调用 `setup_execution_config(config, tape)`，并在 `trainable_params` 中只声明实际需要微分的参数。手动调用梯度 transform 也遵循此前置检查。纯前向执行允许普通数值 observable 系数。有限差分仅支持 `n=1`，并允许更高精度的 `approx_order`；有损 opt-in 必须为布尔值。
+
+PauliRot、MultiRZ 和 IsingXX/YY/ZZ 各映射为一个原生传播步骤。U1/U2/U3 使用受限分解。Python 的 `max_input_contributions` 逐测量限制 PennyLane 已生成的 PauliSentence 条目数，不约束源表达式构造或总内存。Tracker 的 `executions` 和 `simulations` 均以 tape 计数；`native_propagations` 以测量计数，`native_gate_count` 为每次 tape 序列化的门数，`resources` 描述进入设备的逻辑 tape。
+
 ### 8.4 输入输出形状（analytic、已展开 tape）
 
 | 方法 | 单 tape 内结果 | batch 结果 |

@@ -37,3 +37,18 @@ def test_public_plugin_discovery_and_empty_batch() -> None:
     assert isinstance(device, PauliPropagationDevice)
     assert list(device.wires) == ["first", 7]
     assert device.execute(()) == ()
+
+
+@pytest.mark.parametrize(
+    "gates,observables,threshold",
+    [
+        ([("Hadamard", [99], 0.0)], [], 0.0),
+        ([("RX", [0], float("nan"))], [], 0.0),
+        ([], [], -1.0),
+        ([("Identity", [99], 0.0)], [[("Z", 1.0)]], 0.0),
+        ([("GlobalPhase", [], float("nan"))], [[("Z", 1.0)]], 0.0),
+    ],
+)
+def test_native_binding_validates_empty_and_noop_inputs(gates, observables, threshold):
+    with pytest.raises(ValueError):
+        _core.execute_native_with_stats(1, [], gates, observables, threshold, None, None, None)

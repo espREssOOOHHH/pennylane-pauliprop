@@ -21,6 +21,7 @@ _CLIFFORD = {
     "SWAP",
 }
 _ROTATIONS = {"RX", "RY", "RZ"}
+_PAULI_ROTATIONS = {"PauliRot", "MultiRZ", "IsingXX", "IsingYY", "IsingZZ"}
 _NOOPS = {"Identity", "GlobalPhase"}
 _DECOMPOSE = {
     "Rot",
@@ -34,6 +35,9 @@ _DECOMPOSE = {
     "CRZ",
     "Toffoli",
     "CSWAP",
+    "U1",
+    "U2",
+    "U3",
 }
 _STAT_NAMES = (
     "discarded_l1",
@@ -79,18 +83,22 @@ class PauliPropagationDevice(Device):
                 raise ValueError(f"{name} must be a non-negative integer")
         if max_weight is not None and max_weight > 512:
             raise ValueError("max_weight cannot exceed 512")
+        if not isinstance(allow_approximate_finite_diff, bool):
+            raise ValueError("allow_approximate_finite_diff must be a boolean")
         super().__init__(wires=wires, shots=None)
         self.min_abs_coeff = float(min_abs_coeff)
         self.max_weight = max_weight
         self.max_terms = max_terms
         self.max_input_contributions = max_input_contributions
-        self.allow_approximate_finite_diff = bool(allow_approximate_finite_diff)
+        self.allow_approximate_finite_diff = allow_approximate_finite_diff
 
     def setup_execution_config(self, config=None, circuit=None):
         """Reject exact shift rules for a truncated serialized gate schedule."""
         self._validate_config(config)
         if circuit is not None:
-            self._validate_tape(circuit)
+            self._validate_tape(
+                circuit, differentiated=config is not None and config.gradient_method is not None
+            )
         return super().setup_execution_config(config, circuit)
 
     def _validate_config(self, config):
@@ -107,6 +115,11 @@ class PauliPropagationDevice(Device):
         method = config.gradient_method
         if method in {"device", "backprop", "adjoint"}:
             raise ValueError("Native or backprop gradients are unavailable in M3")
+        if method in ("finite-diff", qml.gradients.finite_diff):
+            if config.gradient_keyword_arguments.get("n", 1) != 1:
+                raise ValueError("Only first-order finite-diff derivatives are supported")
+        elif method not in (None, "best", "parameter-shift", qml.gradients.param_shift):
+            raise ValueError("Unsupported gradient method in M3")
         if (self.min_abs_coeff > 0 or self.max_weight is not None) and method is not None:
             if not self.allow_approximate_finite_diff or method not in (
                 "finite-diff",
@@ -116,18 +129,35 @@ class PauliPropagationDevice(Device):
                     "Lossy propagation requires explicit finite-diff opt-in or diff_method=None"
                 )
 
-    def _validate_tape(self, tape):
+    def _validate_tape(self, tape, *, differentiated=False):
+        if tape.shots:
+            raise ValueError("Finite shots are not supported")
         if self.wires is not None:
             for wire in tape.wires:
                 if wire not in self.wires:
                     raise ValueError(f"Tape wire {wire!r} is not on this device")
+        for position, operation in enumerate(tape.operations):
+            if operation.name == "BasisState":
+                if position != 0:
+                    raise ValueError("BasisState is only supported at circuit start")
+                continue
+            base = operation
+            while base.name.startswith("Adjoint("):
+                base = base.base
+            if base.name not in _CLIFFORD | _ROTATIONS | _PAULI_ROTATIONS | _NOOPS | _DECOMPOSE:
+                raise ValueError(f"Unsupported operation: {operation.name}")
+        for measurement in tape.measurements:
+            if not isinstance(measurement, qml.measurements.ExpectationMP):
+                raise ValueError("Only analytic expectation measurements are supported")
+            if measurement.obs is None or measurement.obs.pauli_rep is None:
+                raise ValueError("Expectation requires an explicit Pauli-representable observable")
         all_parameters = tape.get_parameters(trainable_only=False)
         for index in tape.trainable_params:
             if index >= len(tape.par_info):
                 raise ValueError("Invalid trainable parameter index")
             info = tape.par_info[index]
-            if info["op_idx"] >= len(tape.operations) and qml.math.requires_grad(
-                all_parameters[index]
+            if info["op_idx"] >= len(tape.operations) and (
+                differentiated or qml.math.requires_grad(all_parameters[index])
             ):
                 raise ValueError("trainable observable coefficients are unsupported")
 
@@ -152,7 +182,7 @@ class PauliPropagationDevice(Device):
         if operation.name == "GlobalPhase":
             if not math.isfinite(float(operation.parameters[0])):
                 raise ValueError("GlobalPhase parameter must be finite")
-        if operation.name in _CLIFFORD | _ROTATIONS | _NOOPS:
+        if operation.name in _CLIFFORD | _ROTATIONS | _PAULI_ROTATIONS | _NOOPS:
             return [operation]
         if operation.name.startswith("Adjoint(") and depth < 8:
             base = operation.base
@@ -167,6 +197,16 @@ class PauliPropagationDevice(Device):
             if base.name == "Identity":
                 return [base]
             if base.name in _ROTATIONS:
+                return [getattr(qml, base.name)(-base.parameters[0], wires=base.wires)]
+            if base.name in _PAULI_ROTATIONS:
+                if base.name == "PauliRot":
+                    return [
+                        qml.PauliRot(
+                            -base.parameters[0],
+                            base.hyperparameters["pauli_word"],
+                            wires=base.wires,
+                        )
+                    ]
                 return [getattr(qml, base.name)(-base.parameters[0], wires=base.wires)]
             if base.name == "GlobalPhase":
                 return self._expand_operation(qml.GlobalPhase(-base.parameters[0]), depth + 1)
@@ -212,20 +252,30 @@ class PauliPropagationDevice(Device):
             for part in self._expand_operation(operation):
                 mapped = [wire_map[wire] for wire in part.wires]
                 angle = 0.0
-                if part.name in _ROTATIONS:
+                name = part.name
+                if part.name in _ROTATIONS | _PAULI_ROTATIONS:
                     angle = float(part.parameters[0])
                     if not math.isfinite(angle):
                         raise ValueError("Rotation angle must be finite")
-                gates.append((part.name, mapped, angle))
+                if part.name == "PauliRot":
+                    name = f"PauliRot:{part.hyperparameters['pauli_word']}"
+                gates.append((name, mapped, angle))
                 if len(gates) > 4096:
                     raise ValueError("Circuit exceeds the serialized gate limit")
         observables = []
         for measurement in tape.measurements:
             if not isinstance(measurement, qml.measurements.ExpectationMP):
                 raise ValueError("Only analytic expectation measurements are supported")
+            if measurement.obs is None:
+                raise ValueError("Expectation requires an explicit Pauli-representable observable")
             sentence = measurement.obs.pauli_rep
             if sentence is None:
                 raise ValueError("Observable has no Pauli representation")
+            if (
+                self.max_input_contributions is not None
+                and len(sentence) > self.max_input_contributions
+            ):
+                raise ValueError("max_input_contributions exceeded by Pauli representation")
             terms = []
             for pauli_word, coefficient in sentence.items():
                 value = complex(coefficient)
@@ -267,6 +317,9 @@ class PauliPropagationDevice(Device):
                 self.tracker.update(
                     simulations=1,
                     executions=1,
+                    tape_executions=1,
+                    native_propagations=len(values),
+                    native_gate_count=len(serialized[2]),
                     results=result,
                     resources=tape.specs["resources"],
                     pauli_stats=tuple(

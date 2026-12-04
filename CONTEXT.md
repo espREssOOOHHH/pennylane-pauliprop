@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-03（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前继续在 `feature/20261202-dev-guidelines` 开发 M3。`main` 不接收日常功能提交。
+更新：2026-12-04（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前继续在 `feature/20261202-dev-guidelines` 开发 M3。`main` 不接收日常功能提交。
 
 ## 阶段与待验收
 
@@ -8,7 +8,7 @@
 |---|---|---|
 | M0–M1 | 已完成 | T01–T06；代数、存储、Julia 参考环境、工具链 |
 | M2 | 已验收并合入 develop | T07–T15 的 C++ 部分；完整 JSON 驱动逐门及全电路 oracle、多种子差分、基础 benchmark；Linux/macOS quality 与 Linux ASan/UBSan 远端 CI 通过 |
-| M3 | T16–T20 本地验收完成，远端 CI 通过 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
+| M3 | 第五轮审查整改已通过本地门禁，待复审 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
 | M4 | 未开始 | T21–T31 原生一阶微分；目前没有 native Jacobian/JVP/VJP |
 | M5 | 未开始 | T32–T34；Sorted 事务式 bulk builder、复用缓冲、窄字宽派发、完整 workspace 预算、仅 expectation 的结果路径 |
 | M6 | 未开始 | T35–T36 发布、wheel/许可/平台矩阵 |
@@ -51,3 +51,10 @@ main/develop 的 PR、必需 CI 和审查保护仍待管理员配置；不可描
 | `source scripts/dev-env.sh && ./scripts/check.sh` | 本轮改动后 42/42 CTest、75/75 pytest、VQE 示例、Ruff、clang-format、clang-tidy、native 重建及 Release benchmark smoke 通过 |
 | `uv build --wheel` 与临时隔离 venv 安装/插件发现/QNode/tracker smoke | 最终 C++ 统计绑定版本通过，macOS arm64 CPython 3.13 |
 | [CI 47054300947](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47054300947) | `892282c` 的 Linux x86_64/macOS arm64 quality 与 Linux ASan/UBSan 三项成功 |
+
+## 第五轮 M3 审查整改（2026-12-04）
+
+- 55、57、58：在原始 tape 配置入口校验可训练槽位、支持的操作及测量、shots 和梯度配置。PennyLane 0.45.1 的批次配置钩子只收到首个 tape，其他原始 tape 由低层调用者逐条预检。测试见 `tests/test_device_forward.py`，包括实际发生截断的 CRY/RY 有限差分步长对照。
+- 56：接入原生 PauliRot、MultiRZ、IsingXX/YY/ZZ 和 U1/U2/U3 分解，对照 default.qubit 验证。
+- 59–64：修复原生空测量与 no-op 校验、无 observable 的期望测量错误，明确 tracker 和资源限制计量，补充非退化回归。GIL 与更广兼容矩阵仍待后续阶段。
+- 本地验证：基于 `1b052fe` 加本节对应改动的工作区，macOS arm64、LLVM 23.1.6、Python 3.13.18、PennyLane 0.45.1。完整 `./scripts/check.sh` 通过，42 项 CTest、109 项 pytest、静态检查、VQE 和 Release benchmark smoke。远端 CI 待验证。
