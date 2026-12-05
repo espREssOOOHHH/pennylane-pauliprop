@@ -5,10 +5,10 @@
 | 文档属性 | 值 |
 |---|---|
 | 文档编号 | PP-SDS-001 |
-| 版本 | 0.1.2-draft |
-| 日期 | 2026-12-04 |
+| 版本 | 0.1.3-draft |
+| 日期 | 2026-12-05 |
 | 软件版本 | 0.0.2 |
-| 状态 | M3 前向基线已完成，M4 原生梯度待实现 |
+| 状态 | M4 原生一阶微分 |
 | 项目暂定名 | `pennylane-pauliprop` |
 | C++ 核心库 | `libpauliprop` |
 | Device 名称 | `pauliprop.cpu` |
@@ -311,9 +311,9 @@ for t=L..1:
 return f, g, diagnostics
 ```
 
-这是算法草案，不宣称逐行等价于 Julia。具体 dual support 与截断细节必须在 M4 使用固定源码版本逐步比对。可用 `M'_t M_t^T` 的生成元作用直接计算内积，不显式构造导数算符；Hash backend 查表，Sorted backend 首版二分，后续 galloping/分段归并。梯度记录使用物理 gate slot 而非循环索引。
+M4 的 Rewind 在最终算符 support 上初始化 dual，按逆门传播，再与同一步重建算符的保留 support 取交集。零系数阈值保留结构零词，正阈值按重建后的系数与权重筛选。数值对照与调度差异见 [M4 微分 ADR](adr/2026-12-05_m4-native-gradients.md)。可用 `M'_t M_t^T` 的生成元作用直接计算内积，不显式构造导数算符；Hash backend 查表，Sorted backend 首版二分，后续 galloping/分段归并。梯度记录使用物理 gate slot 而非循环索引。
 
-**精确性门槛：** 零系数、相消、特殊角及结构性 support 若未通过数学审查和 T21–T28，不得将 Rewind 声明为 Exact；v0.1 默认仅提供 ApproximateRewind。若显式要求 `gradient_engine=rewind` 且 `gradient_semantics=exact`，应报不支持，而不是静默返回估计梯度。auto 选 Cached Reverse，预算不足报错并建议用户显式选择近似配置。Rewind 不支持 noise/reset。两遍 gate applications 是算法层面描述，实际项增长和峰值内存不保证只有一次传播的两倍。
+**精确性门槛：** 零系数、相消、特殊角及结构性 support 若未通过数学审查和 T21–T28，不得将 Rewind 声明为 Exact；M4 仅将 Rewind 暴露为 ApproximateRewind。若显式要求 `gradient_engine=rewind` 且 `gradient_semantics=exact`，应报不支持，而不是静默返回估计梯度。auto 在 Exact/LocalTruncated 选择 Cached Reverse；只有显式选择 ApproximateRewind 才执行 Rewind。梯度预算不足时报资源异常。Rewind 不支持 noise/reset。两遍 gate applications 是算法层面描述，实际项增长和峰值内存不保证只有一次传播的两倍。
 
 ### 7.5 Jacobian、VJP、JVP
 
@@ -323,7 +323,7 @@ return f, g, diagnostics
 
 ### 8.1 Python 公共 API
 
-M3 当前可执行接口：
+M4 的一阶梯度用法：
 
 ```python
 import pennylane as qml
@@ -334,14 +334,16 @@ dev = qml.device(
     max_terms=None, max_input_contributions=None,
 )
 
-@qml.qnode(dev, diff_method="parameter-shift")
+@qml.qnode(dev, diff_method="device")
 def circuit(theta):
     qml.RY(theta, wires=0)
     qml.CNOT(wires=[0, 1])
     return qml.expval(qml.Z(1))
 ```
 
-有损模式仅在 `allow_approximate_finite_diff=True` 且 `diff_method="finite-diff"` 时允许梯度；纯前向可设置 `diff_method=None`。`max_workspace_bytes` 在 Device 构造时显式拒绝。C++ 核心提供的 `max_weight`、`max_terms`、`max_input_contributions` 现由 Device 转发；它们是词数/权重约束，不是完整 RSS 上限。`storage`、`threads`、`gradient_engine`、`gradient_semantics`、原生 `device` 梯度等为后续阶段设计，当前构造函数不接受。M4/M5 的目标接口须随对应里程碑验证后另行公开。
+无损模式下 `diff_method="best"` 默认使用原生设备梯度。截断下使用 `diff_method="device"` 时，必须显式设置 `gradient_semantics="local_truncated"` 或 `"approximate_rewind"`。纯前向可设置 `diff_method=None`；有损有限差分须设置 `allow_approximate_finite_diff=True`。
+
+`gradient_engine` 接受 `"auto"`、`"cached_reverse"`、`"rewind"`，引擎和语义不兼容时构造失败。JVP 固定走 Forward AD。 `max_gradient_terms` 默认 1,000,000，限制 Cached Reverse 保存的 primal/结构词条和当前结构 support、Forward AD 的 tangent 候选词条、Rewind 各步结构 support。它是词条计数，不是总内存或 RSS 限制；`max_workspace_bytes` 仍由设备显式拒绝。 `max_weight`、`max_terms`、`max_input_contributions` 继续转发至传播核心。
 
 设备接受固定 wires 或从 tape 推导动态 wires，统一映射为内部连续索引，并在传播前检查原始 tape 所有 wires；拒绝超过 512 wires。只接受开头单个 BasisState、解析 expectation 和已支持的 Pauli observable。原始可微 tape 上的训练 observable 系数在梯度展开前拒绝；固定实系数允许。未知操作/测量、有限 shots、噪声与中途测量显式拒绝。
 
@@ -369,16 +371,20 @@ class PauliPropagationDevice(Device):
 
 `ExecutionConfig` 应用不可变更新；明确 `gradient_method`, `use_device_gradient`, `use_device_jacobian_product`, `grad_on_execution` 和 `derivative_order` 的兼容组合。仅对真实支持的原生 `device` 一阶导数返回 True；`best` 由 config 解析成支持的 device 路径；parameter-shift/finite-diff 留给 PennyLane gradient transforms，不返回 native True。对 unsupported `backprop/adjoint`（名称不等于本项目 Rewind）、higher-order、shots 或不可分解 tape 返回 False 或在配置时明确失败。对 approximate_rewind，JVP 不等于该估计 Jacobian 的乘积，首版 `supports_jvp=False`；若用户显式请求不支持的 JVP，拒绝，不能替换成另一数学目标。原生设备 VJP 和 Jacobian 的语义须一致。
 
-### 8.2.1 M3 梯度能力与近似日程（冻结前契约）
+### 8.2.1 M4 梯度能力与近似日程
 
-M3 固定支持 PennyLane `>=0.45.1,<0.46`；超出范围需另行验证并修改依赖约束。M3 没有原生 Jacobian/JVP/VJP，`supports_derivatives`/`supports_jvp`/`supports_vjp` 对原生请求均返回 False，`compute_derivatives` 不可用。`best` 在精确模式交给 PennyLane 的可用 transform 路径，不解析为尚未实现的 `device`。
+支持 PennyLane `>=0.45.1,<0.46`。原生 API 提供 Jacobian、JVP 与 VJP 及相应的联合执行接口。
 
-| 执行模式 | M3 可用梯度 | 拒绝 |
-|---|---|---|
-| 无损（阈值 0、无 weight 截断） | PennyLane 管理的 parameter-shift、finite-diff；`best` 选择实际可用路径 | 原生 `device`、backprop、adjoint、二阶及原生 JVP/VJP |
-| 有损 | 仅显式 opt-in 的 finite-diff，微分目标为相同序列化日程的近似 forward 函数 | `best`、parameter-shift、原生 `device` 及未声明目标的梯度请求 |
+| 执行模式 | 梯度 |
+|---|---|
+| 无损，默认 Exact | `best`、`device` 使用原生一阶梯度；可显式选 parameter-shift、finite-diff |
+| LocalTruncated | 显式 `device`，使用每项测量各自前向的固定 mask |
+| ApproximateRewind | 显式选择该语义，支持原生 Jacobian 与 VJP；查询 JVP 返回 False |
+| 有损有限差分 | 显式 `finite-diff` 且设置 `allow_approximate_finite_diff=True` |
 
-M3 当前以受限递归分解后、送入 native 的有序门序列作为近似函数的规范日程；每个受支持门执行 Apply→Merge→Truncate。保留可训练零角度 rotation；不私自合并/消除门，也不将 Hamiltonian 拆成分别截断的测量。PennyLane 自身分解产生的日程需在同一 tape 内确定，参数链式关系由 PennyLane transforms 管理。实际 Device 通过公开 `qml.device`/QNode 测试逐项验证此表。PennyLane 0.45.1 对广播参数的 gradient transform 返回 NotImplementedError，M3 当前显式保持该限制；广播前向已支持。
+有损传播拒绝 `best` 和 parameter-shift。近似梯度沿 M3 确立的有序序列化门日程执行；保留可训练零角度 rotation。联合执行在 tracker 中记录每个测量的 `near_truncation_boundary`；Rewind 另记录逆向重建的 `rewind_stats`（计数和截断范数）。
+
+原生路径在广播展开前对可微复合门做受限分解，并交由 PennyLane 计算经典链式关系。显式 parameter-shift 下广播参数梯度仍受 PennyLane 0.45.1 的 transform 限制。手动使用低层 Device 导数时，参数坐标为预处理后的 tape slots。训练态制备和 observable 系数、二阶梯度及噪声显式拒绝。
 
 ### 8.3 Preprocessing pipeline
 
@@ -405,7 +411,7 @@ PauliRot、MultiRZ 和 IsingXX/YY/ZZ 各映射为一个原生传播步骤。U1/U
 | 方法 | 单 tape 内结果 | batch 结果 |
 |---|---|---|
 | execute | k=1: scalar；k>1: tuple of scalars | 外层 tuple，顺序与 tape 相同 |
-| compute_derivatives | k=p=1: scalar；k=1,p>1: tuple[p]；k>1,p=1: tuple[k]；k>1,p>1: tuple[k][p] | 外层 tuple |
+| compute_derivatives | k=p=1: 0-D NumPy array；k=1,p>1: tuple[p]；k>1,p=1: tuple[k]；k>1,p>1: tuple[k][p] | 外层 tuple |
 | compute_jvp | k=1: scalar；k>1: tuple[k] | 外层 tuple |
 | compute_vjp | shape (p,) 的数组 | 外层 tuple |
 | execute_and_compute_* | `(results_batch, derivatives_batch)` | 保持上述各自结构 |
@@ -457,7 +463,7 @@ pennylane-pauliprop/
 │   │   ├── ir/           # operation, circuit, observable, options
 │   │   ├── kernels/      # Clifford, rotation
 │   │   ├── propagation/  # engine, overlap, truncate, stats
-│   │   ├── diff/         # forward, cached_reverse, rewind
+│   │   ├── differentiation/  # forward, cached reverse, rewind
 │   │   └── runtime/      # batch, workspace, results
 │   ├── src/
 │   ├── bindings/

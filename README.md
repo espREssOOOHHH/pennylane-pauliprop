@@ -34,24 +34,28 @@ python -m pip install .
 
 ## Python usage
 
+The native-gradient example below requires v0.0.2. For v0.0.1, set `diff_method="parameter-shift"` in the decorator.
+
 ```python
 import pennylane as qml
 
 dev = qml.device("pauliprop.cpu", wires=["control", "target"])
 
-@qml.qnode(dev, diff_method=None)
+@qml.qnode(dev, diff_method="device")
 def circuit(theta):
     qml.RY(theta, wires="control")
     qml.CNOT(wires=["control", "target"])
     return qml.expval(qml.Z("target"))
 
-print(circuit(0.4))  # 0.921060994...
+angle = qml.numpy.array(0.4, requires_grad=True)
+print(circuit(angle))            # 0.921060994...
+print(qml.grad(circuit)(angle))  # -0.389418342...
 ```
 
 - **Analytic expectation values.** Supports the zero state and initial `BasisState`, real Pauli sums, multiple measurements, and forward parameter broadcasting.
 - **Gate support.** Includes Clifford gates and native Pauli rotations such as `PauliRot`, `MultiRZ`, and `IsingXX/YY/ZZ`. Supported composite gates are decomposed into the native set.
 - **Exact and truncated modes.** Exact propagation is the default. Set `min_abs_coeff` or `max_weight` to enable truncation. PennyLane's tracker exposes per-measurement propagation statistics.
-- **First derivatives.** Exact mode supports PennyLane's parameter-shift and finite-difference transforms. Lossy mode supports finite differences with `allow_approximate_finite_diff=True`. The device supports analytic shots only. Native derivatives, broadcasted-parameter gradients, sampling, and noise are outside the current feature set.
+- **First derivatives.** In lossless mode, `diff_method="device"` or `"best"` provides native Jacobians, JVPs, and VJPs, including broadcasted parameters. PennyLane parameter-shift and finite differences are also available. With truncation enabled, use `diff_method="device"` and `gradient_semantics="local_truncated"` to differentiate the selected branch, or `"approximate_rewind"` for estimated Jacobians and VJPs. Finite differences with truncation require `allow_approximate_finite_diff=True`.
 
 See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
 

@@ -1,9 +1,11 @@
 """Analytic PennyLane Device for the native Pauli propagation core."""
 
 import math
+from dataclasses import replace
 
+import numpy as np
 import pennylane as qml
-from pennylane.devices import Device
+from pennylane.devices import Device, ExecutionConfig
 from pennylane.transforms.core import CompilePipeline
 
 from . import _core
@@ -39,6 +41,7 @@ _DECOMPOSE = {
     "U2",
     "U3",
 }
+_NATIVE_GATES = _CLIFFORD | _ROTATIONS | _PAULI_ROTATIONS | _NOOPS
 _STAT_NAMES = (
     "discarded_l1",
     "discarded_l2_squared",
@@ -65,6 +68,9 @@ class PauliPropagationDevice(Device):
         max_input_contributions=None,
         max_workspace_bytes=None,
         allow_approximate_finite_diff=False,
+        gradient_engine="auto",
+        gradient_semantics="exact",
+        max_gradient_terms=1_000_000,
     ):
         if shots is not None:
             raise ValueError("Finite shots are not supported")
@@ -85,49 +91,91 @@ class PauliPropagationDevice(Device):
             raise ValueError("max_weight cannot exceed 512")
         if not isinstance(allow_approximate_finite_diff, bool):
             raise ValueError("allow_approximate_finite_diff must be a boolean")
+        if gradient_semantics not in ("exact", "local_truncated", "approximate_rewind"):
+            raise ValueError("Unknown gradient_semantics")
+        if gradient_engine not in ("auto", "cached_reverse", "rewind"):
+            raise ValueError("Unknown gradient_engine")
+        if gradient_engine == "rewind" and gradient_semantics != "approximate_rewind":
+            raise ValueError("Rewind requires approximate_rewind gradient semantics")
+        if gradient_engine == "cached_reverse" and gradient_semantics == "approximate_rewind":
+            raise ValueError("Approximate Rewind requires the rewind gradient engine")
+        if (
+            isinstance(max_gradient_terms, bool)
+            or not isinstance(max_gradient_terms, int)
+            or max_gradient_terms < 0
+        ):
+            raise ValueError("max_gradient_terms must be a non-negative integer")
         super().__init__(wires=wires, shots=None)
         self.min_abs_coeff = float(min_abs_coeff)
         self.max_weight = max_weight
         self.max_terms = max_terms
         self.max_input_contributions = max_input_contributions
         self.allow_approximate_finite_diff = allow_approximate_finite_diff
+        self.gradient_semantics = gradient_semantics
+        self.max_gradient_terms = max_gradient_terms
 
     def setup_execution_config(self, config=None, circuit=None):
-        """Reject exact shift rules for a truncated serialized gate schedule."""
+        """Select native first derivatives or leave explicit transforms to PennyLane."""
         self._validate_config(config)
         if circuit is not None:
             self._validate_tape(
                 circuit, differentiated=config is not None and config.gradient_method is not None
             )
+        if config is not None and config.gradient_method in ("device", "best"):
+            return replace(
+                config,
+                gradient_method="device",
+                use_device_gradient=True,
+                use_device_jacobian_product=bool(config.use_device_jacobian_product),
+                grad_on_execution=bool(config.grad_on_execution),
+            )
         return super().setup_execution_config(config, circuit)
+
+    @property
+    def _lossy(self):
+        return self.min_abs_coeff > 0 or self.max_weight is not None
 
     def _validate_config(self, config):
         if config is None:
             return
         if config.derivative_order != 1:
-            raise ValueError("Only first-order PennyLane gradient transforms are supported")
+            raise ValueError("Only first-order derivatives are supported")
+        method = config.gradient_method
+        if method is not None and config.mcm_config.mcm_method not in (None, "deferred"):
+            raise ValueError("Mid-circuit measurement methods are unsupported")
+        if method == "device" or (method == "best" and not self._lossy):
+            if config.use_device_gradient is False:
+                raise ValueError("Native device differentiation requires use_device_gradient")
+            if config.gradient_keyword_arguments:
+                raise ValueError(
+                    "Native device differentiation accepts no gradient keyword arguments"
+                )
+            if self.gradient_semantics == "exact" and self._lossy:
+                raise ValueError("Exact gradients require lossless propagation")
+            return
         if (
             config.use_device_gradient
             or config.use_device_jacobian_product
             or config.grad_on_execution
         ):
-            raise ValueError("Native gradients are unavailable in M3")
-        method = config.gradient_method
-        if method in {"device", "backprop", "adjoint"}:
-            raise ValueError("Native or backprop gradients are unavailable in M3")
+            raise ValueError("Native gradient flags require device differentiation")
         if method in ("finite-diff", qml.gradients.finite_diff):
             if config.gradient_keyword_arguments.get("n", 1) != 1:
                 raise ValueError("Only first-order finite-diff derivatives are supported")
         elif method not in (None, "best", "parameter-shift", qml.gradients.param_shift):
-            raise ValueError("Unsupported gradient method in M3")
-        if (self.min_abs_coeff > 0 or self.max_weight is not None) and method is not None:
-            if not self.allow_approximate_finite_diff or method not in (
-                "finite-diff",
-                qml.gradients.finite_diff,
-            ):
-                raise ValueError(
-                    "Lossy propagation requires explicit finite-diff opt-in or diff_method=None"
-                )
+            raise ValueError("Unsupported gradient method")
+        if (
+            self._lossy
+            and method is not None
+            and (
+                not self.allow_approximate_finite_diff
+                or method not in ("finite-diff", qml.gradients.finite_diff)
+            )
+        ):
+            raise ValueError(
+                "Lossy propagation requires explicit finite-diff opt-in or diff_method=None"
+                " unless diff_method='device' with approximate gradient semantics"
+            )
 
     def _validate_tape(self, tape, *, differentiated=False):
         if tape.shots:
@@ -144,7 +192,7 @@ class PauliPropagationDevice(Device):
             base = operation
             while base.name.startswith("Adjoint("):
                 base = base.base
-            if base.name not in _CLIFFORD | _ROTATIONS | _PAULI_ROTATIONS | _NOOPS | _DECOMPOSE:
+            if base.name not in _NATIVE_GATES | _DECOMPOSE:
                 raise ValueError(f"Unsupported operation: {operation.name}")
         for measurement in tape.measurements:
             if not isinstance(measurement, qml.measurements.ExpectationMP):
@@ -156,25 +204,71 @@ class PauliPropagationDevice(Device):
             if index >= len(tape.par_info):
                 raise ValueError("Invalid trainable parameter index")
             info = tape.par_info[index]
+            if differentiated and info["op"].name == "BasisState":
+                raise ValueError("Trainable BasisState is unsupported")
             if info["op_idx"] >= len(tape.operations) and (
                 differentiated or qml.math.requires_grad(all_parameters[index])
             ):
                 raise ValueError("trainable observable coefficients are unsupported")
 
     def supports_derivatives(self, execution_config=None, circuit=None):
-        """Native derivatives begin in M4; M3 uses PennyLane transforms."""
-        return False
+        """Report support for first-order native derivatives on eligible tapes."""
+        config = execution_config or ExecutionConfig(gradient_method="best")
+        if config.gradient_method not in ("device", "best"):
+            return False
+        if config.gradient_method == "best" and self._lossy:
+            return False
+        try:
+            self._validate_config(config)
+            if circuit is not None:
+                self._validate_tape(circuit, differentiated=True)
+        except ValueError:
+            return False
+        return True
 
     def supports_jvp(self, execution_config=None, circuit=None):
-        return False
+        return self.gradient_semantics != "approximate_rewind" and self.supports_derivatives(
+            execution_config, circuit
+        )
 
     def supports_vjp(self, execution_config=None, circuit=None):
-        return False
+        return self.supports_derivatives(execution_config, circuit)
+
+    @qml.transform
+    def _lower_native(tape, device):
+        device._validate_tape(tape, differentiated=True)
+        operations = []
+        trainable = []
+        original_index = 0
+        lowered_index = 0
+        old_trainable = set(tape.trainable_params)
+        with qml.QueuingManager.stop_recording():
+            for operation in tape.operations:
+                count = len(operation.data)
+                sources = [
+                    index for index in range(count) if original_index + index in old_trainable
+                ]
+                if operation.name in _NATIVE_GATES or operation.name == "BasisState":
+                    parts = [operation]
+                    targets = sources
+                else:
+                    parts = device._expand_operation(operation)
+                    # QNode's classical Jacobian maps these lowered coordinates back to
+                    # the original arguments. Preserve explicit tape slots on native gates.
+                    targets = range(sum(len(part.data) for part in parts)) if sources else ()
+                operations.extend(parts)
+                trainable.extend(lowered_index + index for index in targets)
+                original_index += count
+                lowered_index += sum(len(part.data) for part in parts)
+        return (
+            tape.copy(operations=operations, trainable_params=trainable),
+        ), lambda results: results[0]
 
     def preprocess_transforms(self, execution_config=None):
-        """Expand broadcasted tapes before scalar native serialization."""
-        del execution_config
+        """Lower differentiable operations before PennyLane captures the classical Jacobian."""
         program = CompilePipeline()
+        if execution_config is not None and execution_config.gradient_method == "device":
+            program.add_transform(type(self)._lower_native, device=self)
         program.add_transform(qml.transforms.broadcast_expand)
         return program
 
@@ -182,7 +276,7 @@ class PauliPropagationDevice(Device):
         if operation.name == "GlobalPhase":
             if not math.isfinite(float(operation.parameters[0])):
                 raise ValueError("GlobalPhase parameter must be finite")
-        if operation.name in _CLIFFORD | _ROTATIONS | _PAULI_ROTATIONS | _NOOPS:
+        if operation.name in _NATIVE_GATES:
             return [operation]
         if operation.name.startswith("Adjoint(") and depth < 8:
             base = operation.base
@@ -224,12 +318,12 @@ class PauliPropagationDevice(Device):
                 raise ValueError("Operation decomposition exceeds the gate limit")
         return expanded
 
-    def _serialize(self, tape):
+    def _serialize(self, tape, *, differentiated=False):
         if tape.shots:
             raise ValueError("Finite shots are not supported")
         if tape.batch_size is not None:
             raise ValueError("Broadcasted tapes must pass through device preprocessing")
-        self._validate_tape(tape)
+        self._validate_tape(tape, differentiated=differentiated)
         wires = list(self.wires) if self.wires is not None else list(tape.wires)
         if not wires:
             raise ValueError("At least one wire is required")
@@ -238,7 +332,9 @@ class PauliPropagationDevice(Device):
         wire_map = {wire: index for index, wire in enumerate(wires)}
         one_wires = []
         gates = []
+        gate_indices = []
         for index, operation in enumerate(tape.operations):
+            gate_indices.append(len(gates))
             if operation.name == "BasisState":
                 if index != 0:
                     raise ValueError("BasisState is only supported at circuit start")
@@ -290,7 +386,37 @@ class PauliPropagationDevice(Device):
                     letters[wire_map[wire]] = letter
                 terms.append(("".join(letters), float(value.real)))
             observables.append(terms)
-        return len(wires), one_wires, gates, observables
+        serialized = (len(wires), one_wires, gates, observables)
+        if not differentiated:
+            return serialized
+        slots = []
+        for index in tape.trainable_params:
+            info = tape.par_info[index]
+            if info["op"].name not in _ROTATIONS | _PAULI_ROTATIONS | {"GlobalPhase"}:
+                raise ValueError("Native derivatives require preprocessed rotation parameters")
+            slots.append(gate_indices[info["op_idx"]])
+        return serialized, slots
+
+    def _propagation_options(self):
+        return self.min_abs_coeff, self.max_weight, self.max_terms, self.max_input_contributions
+
+    @staticmethod
+    def _measurements(values):
+        return values[0] if len(values) == 1 else tuple(values)
+
+    def _record_execution(self, tape, serialized, values, stats, **diagnostics):
+        self.tracker.update(
+            simulations=1,
+            executions=1,
+            tape_executions=1,
+            native_propagations=len(values),
+            native_gate_count=len(serialized[2]),
+            results=self._measurements(values),
+            resources=tape.specs["resources"],
+            pauli_stats=tuple(dict(zip(_STAT_NAMES, row, strict=True)) for row in stats),
+            **diagnostics,
+        )
+        self.tracker.record()
 
     def execute(self, circuits, execution_config=None):
         """Execute an analytic batch, preserving independent observable truncation."""
@@ -300,34 +426,108 @@ class PauliPropagationDevice(Device):
         results = []
         for tape in tapes:
             serialized = self._serialize(tape)
-            arguments = (
-                *serialized,
-                self.min_abs_coeff,
-                self.max_weight,
-                self.max_terms,
-                self.max_input_contributions,
-            )
+            arguments = (*serialized, *self._propagation_options())
             if self.tracker.active:
                 values, raw_stats = _core.execute_native_with_stats(*arguments)
+                self._record_execution(tape, serialized, values, raw_stats)
             else:
                 values = _core.execute_native(*arguments)
-            result = values[0] if len(values) == 1 else tuple(values)
-            results.append(result)
-            if self.tracker.active:
-                self.tracker.update(
-                    simulations=1,
-                    executions=1,
-                    tape_executions=1,
-                    native_propagations=len(values),
-                    native_gate_count=len(serialized[2]),
-                    results=result,
-                    resources=tape.specs["resources"],
-                    pauli_stats=tuple(
-                        dict(zip(_STAT_NAMES, stats, strict=True)) for stats in raw_stats
-                    ),
-                )
-                self.tracker.record()
+            results.append(self._measurements(values))
         if self.tracker.active:
             self.tracker.update(batches=1, batch_len=len(results))
             self.tracker.record()
         return results[0] if single else tuple(results)
+
+    def _derivatives(self, circuits, config, *, kind, products=None, execute=False):
+        config = config or ExecutionConfig(gradient_method="device")
+        self._validate_config(config)
+        if config.gradient_method not in ("device", "best") or not self.supports_derivatives(
+            config
+        ):
+            raise ValueError("Native derivatives require device differentiation")
+        if kind == "jvp" and not self.supports_jvp(config):
+            raise ValueError("Approximate Rewind does not support JVP")
+
+        single = isinstance(circuits, qml.tape.QuantumScript)
+        tapes = (circuits,) if single else tuple(circuits)
+        if kind == "derivative":
+            vectors = (None,) * len(tapes)
+        else:
+            vectors = (products,) if single else tuple(products)
+            if len(vectors) != len(tapes):
+                raise ValueError("Derivative product batch must match circuit batch")
+        values = []
+        derivatives = []
+        for tape, vector in zip(tapes, vectors, strict=True):
+            serialized, slots = self._serialize(tape, differentiated=True)
+            if kind != "derivative":
+                vector = np.asarray(vector)
+                if vector.dtype.kind not in "biuf" or vector.ndim > 1:
+                    raise ValueError("Derivative products require real scalar or vector inputs")
+                vector = np.atleast_1d(vector).tolist()
+            forward, derivative, stats, boundary, rewind_stats = _core.differentiate_native(
+                *serialized,
+                slots,
+                self._propagation_options(),
+                self.gradient_semantics,
+                self.max_gradient_terms,
+                vector if kind == "jvp" else None,
+                vector if kind == "vjp" else None,
+            )
+            values.append(self._measurements(forward))
+            if kind == "vjp":
+                derivatives.append(np.asarray(derivative[0]))
+            else:
+                derivatives.append(
+                    self._measurements(
+                        tuple(
+                            self._measurements([np.asarray(value) for value in row])
+                            for row in derivative
+                        )
+                    )
+                )
+            if self.tracker.active:
+                diagnostics = {"near_truncation_boundary": tuple(boundary)}
+                if rewind_stats:
+                    diagnostics["rewind_stats"] = tuple(
+                        dict(zip(_STAT_NAMES, row, strict=True)) for row in rewind_stats
+                    )
+                if execute:
+                    self._record_execution(tape, serialized, forward, stats, **diagnostics)
+                else:
+                    self.tracker.update(**diagnostics)
+                    self.tracker.record()
+
+        if self.tracker.active:
+            tracking_key = "derivatives" if kind == "derivative" else f"{kind}s"
+            batch_key = f"{kind}_batches"
+            if execute:
+                batch_key = f"execute_and_{batch_key}"
+            self.tracker.update(**{batch_key: 1, tracking_key: len(tapes)})
+            self.tracker.record()
+        output = derivatives[0] if single else tuple(derivatives)
+        if execute:
+            return (values[0] if single else tuple(values)), output
+        return output
+
+    def compute_derivatives(self, circuits, execution_config=None):
+        return self._derivatives(circuits, execution_config, kind="derivative")
+
+    def execute_and_compute_derivatives(self, circuits, execution_config=None):
+        return self._derivatives(circuits, execution_config, kind="derivative", execute=True)
+
+    def compute_jvp(self, circuits, tangents, execution_config=None):
+        return self._derivatives(circuits, execution_config, kind="jvp", products=tangents)
+
+    def execute_and_compute_jvp(self, circuits, tangents, execution_config=None):
+        return self._derivatives(
+            circuits, execution_config, kind="jvp", products=tangents, execute=True
+        )
+
+    def compute_vjp(self, circuits, cotangents, execution_config=None):
+        return self._derivatives(circuits, execution_config, kind="vjp", products=cotangents)
+
+    def execute_and_compute_vjp(self, circuits, cotangents, execution_config=None):
+        return self._derivatives(
+            circuits, execution_config, kind="vjp", products=cotangents, execute=True
+        )

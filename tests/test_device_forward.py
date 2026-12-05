@@ -38,7 +38,7 @@ def test_unsupported_shots_and_measurements_fail():
         device.execute((tape,))
 
 
-@pytest.mark.parametrize("method", ["best", "parameter-shift", "finite-diff"])
+@pytest.mark.parametrize("method", ["parameter-shift", "finite-diff"])
 def test_exact_gradients_use_pennylane_transforms(method):
     device = qml.device("pauliprop.cpu", wires=1)
 
@@ -49,9 +49,12 @@ def test_exact_gradients_use_pennylane_transforms(method):
 
     theta = qml.numpy.array(0.2, requires_grad=True)
     assert qml.grad(circuit)(theta) == pytest.approx(-qml.math.sin(0.2), abs=1e-6)
-    assert device.supports_derivatives() is False
-    assert device.supports_jvp() is False
-    assert device.supports_vjp() is False
+    from pennylane.devices import ExecutionConfig
+
+    config = ExecutionConfig(gradient_method=method)
+    assert device.supports_derivatives(config) is False
+    assert device.supports_jvp(config) is False
+    assert device.supports_vjp(config) is False
 
 
 def test_approximate_schedule_preserves_zero_rotation_step():
@@ -380,13 +383,13 @@ def test_u_gate_decomposition_matches_default_qubit(gate):
     assert qml.QNode(circuit, ours)() == pytest.approx(qml.QNode(circuit, reference)())
 
 
-def test_direct_config_rejects_native_and_higher_order():
+def test_direct_config_rejects_incompatible_flags_and_higher_order():
     from pennylane.devices import ExecutionConfig
 
     device = qml.device("pauliprop.cpu", wires=1)
     tape = qml.tape.QuantumScript([], [qml.expval(qml.Z(0))])
     for config in (
-        ExecutionConfig(gradient_method="device"),
+        ExecutionConfig(gradient_method="device", use_device_gradient=False),
         ExecutionConfig(use_device_gradient=True),
         ExecutionConfig(use_device_jacobian_product=True),
         ExecutionConfig(grad_on_execution=True),

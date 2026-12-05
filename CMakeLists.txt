@@ -78,6 +78,7 @@ if(PAULIPROP_BUILD_TESTS)
     add_executable(
         pauliprop_tests
         cpp/tests/test_toolchain.cpp
+        cpp/tests/test_gradient.cpp
         cpp/tests/test_pauli_algebra.cpp
         cpp/tests/test_clifford.cpp
         cpp/tests/test_pauli_rotation.cpp

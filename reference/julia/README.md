@@ -109,3 +109,18 @@ This is independent of the C++ container's internal ordering; compare canonical
 word/coefficient maps or sort converted snapshots before comparison. `kept_mask`
 is aligned with the step's `merged_terms`, and truncation removes a merged term
 only when `abs(coeff) < min_abs_coeff`.
+
+## Rewind gradient reference
+
+`export_gradients.jl` generates `tests/fixtures/julia/rewind_v0.9.2.json` in the
+same locked environment:
+
+```sh
+JULIA_NUM_THREADS=1 julia --startup-file=no --project=reference/julia reference/julia/export_gradients.jl
+```
+
+The fixture records upstream `rewindgradient` values and per-rotation gradients,
+alongside untruncated parameter-shift gradients. It covers special angles,
+cancellation, coefficient and weight cutoffs, a nonzero basis state, and
+truncated circuits at depths 2, 6, 16, and 32. The Python tests check the
+exporter hash, the native estimate, and the independent exact gradient.

@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-04（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前工作分支为 `feature/20261202-dev-guidelines`，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
+更新：2026-12-05（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前工作分支为 `feature/20261202-dev-guidelines`，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
 
 ## 阶段与待验收
 
@@ -9,7 +9,7 @@
 | M0–M1 | 已完成 | T01–T06；代数、存储、Julia 参考环境、工具链 |
 | M2 | 已验收并合入 develop | T07–T15 的 C++ 部分；完整 JSON 驱动逐门及全电路 oracle、多种子差分、基础 benchmark；Linux/macOS quality 与 Linux ASan/UBSan 远端 CI 通过 |
 | M3 | 已完成并纳入 v0.0.1 发布基线 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
-| M4 | v0.0.2 的下一阶段，尚未开始实现 | T21–T31 原生一阶微分；目前没有 native Jacobian/JVP/VJP |
+| M4 | v0.0.2 已实现并通过本地验收 | T21–T31，原生一阶微分及 Rewind 数值对照；远端 CI 待核验 |
 | M5 | 未开始 | T32–T34；Sorted 事务式 bulk builder、复用缓冲、窄字宽派发、完整 workspace 预算、仅 expectation 的结果路径 |
 | M6 | 未开始 | T35–T36 发布、wheel/许可/平台矩阵 |
 
@@ -75,4 +75,26 @@ Julia 1.12.7 / PauliPropagation.jl v0.9.2 双次导出字节一致，生成数�
 
 - 双语文档和 v0.0.1 版本基线已同步到 `develop`（`ea1cece`）。`main` 的 [v0.0.1 Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.1) 指向发布提交 `a2b0349`，附带源码包和 macOS arm64 wheel。
 - 发布 wheel 在 macOS arm64 / CPython 3.12 独立环境中通过 218 项 pytest、版本一致性和 README QNode 检查。
-- feature 的 v0.0.2 从 M3 基线开始，下一步按 SDS 的 M4/T21–T31 开发及验证原生一阶微分。版本升级后本地 218 项 pytest 通过，远端 CI 待核验。
+- feature 的 v0.0.2 从 M3 基线开始，版本升级后本地 218 项 pytest 通过。M4 验收见下节。
+
+## M4 原生一阶微分（2026-12-05）
+
+| 验收 ID | 实现与测试 |
+|---|---|
+| T21–T22 | C++/Python 分别覆盖零角度的零 primal 与非零导数、多门系数相消后的反向 support |
+| T23–T24 | 固定种子方向与多测量，Forward AD、Cached Reverse、独立 default.qubit Jacobian 及 JVP/VJP 对偶恒等式，含零 cotangent |
+| T25 | 系数与权重截断、结构零词、固定掩码的中央差分、阈值等号及边界诊断；验证每项测量保持独立截断 |
+| T26–T28 | 固定 PauliPropagation.jl v0.9.2 的 10 组 Rewind 对照，记录 2/6/16/32 门误差曲线；覆盖 JVP、噪声及语义配置拒绝，联合执行与逆向诊断 |
+| T29 | Autograd 的共享参数与可微复合门分解、稀疏 trainable slots、广播参数 Jacobian |
+| T30 | Autograd、Torch 2.15.0、JAX/JAXlib 0.7.1 非 JIT 的一阶 grad/Jacobian smoke |
+| T31 | PennyLane 0.45.1 单 tape 与 batch、空参数与空测量、配置标志、联合执行、tracker、异常输入和缓存词条上限 |
+
+测试入口为 `cpp/tests/test_gradient.cpp` 和 `tests/test_device_gradients.py`。语义与结果见 [M4 微分 ADR](docs/adr/2026-12-05_m4-native-gradients.md)。被测基线为 `ffab7e7` 加本节对应 feature 工作区。环境为 macOS 27.2.1 arm64、LLVM 23.1.6、CPython 3.13.18、PennyLane 0.45.1。
+
+| 检查 | 本轮结果 |
+|---|---|
+| `source scripts/dev-env.sh && ./scripts/check.sh` | 46 CTest、243 pytest、Ruff、clang-format、clang-tidy、VQE 和 Release benchmark 冒烟通过；默认环境跳过两个可选框架用例 |
+| `./scripts/check-core.sh core-test-sanitized` | 46 CTest 通过，无 ASan/UBSan 报告 |
+| Julia 1.12.7 与 PauliPropagation.jl 0.9.2 | 两次运行 `reference/julia/export_gradients.jl`，与仓库 fixture 字节一致 |
+| 双语 README 示例 | 期望值和原生梯度均通过 |
+| 独立环境运行 `python -m pytest -q` | 245/245 通过，含 Torch 2.15.0 和 [PennyLane 0.45.1 指定的 JAX/JAXlib 0.7.1](https://docs.pennylane.ai/en/stable/introduction/interfaces/jax.html) |

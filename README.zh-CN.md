@@ -34,24 +34,28 @@ python -m pip install .
 
 ## Python 用法
 
+下面的原生梯度示例需要 v0.0.2。使用 v0.0.1 时，将装饰器中的选项改为 `diff_method="parameter-shift"`。
+
 ```python
 import pennylane as qml
 
 dev = qml.device("pauliprop.cpu", wires=["control", "target"])
 
-@qml.qnode(dev, diff_method=None)
+@qml.qnode(dev, diff_method="device")
 def circuit(theta):
     qml.RY(theta, wires="control")
     qml.CNOT(wires=["control", "target"])
     return qml.expval(qml.Z("target"))
 
-print(circuit(0.4))  # 0.921060994...
+angle = qml.numpy.array(0.4, requires_grad=True)
+print(circuit(angle))            # 0.921060994...
+print(qml.grad(circuit)(angle))  # -0.389418342...
 ```
 
 - **解析期望值。** 支持全零初态、初始 `BasisState`、实系数 Pauli 和、多测量和前向参数广播。
 - **门支持。** 支持 Clifford 门以及 `PauliRot`、`MultiRZ`、`IsingXX/YY/ZZ` 等原生 Pauli 旋转。支持的复合门会分解为原生门。
 - **精确与截断模式。** 默认精确传播。设置 `min_abs_coeff` 或 `max_weight` 可开启截断。通过 PennyLane 的 tracker 可查看每项测量的传播统计。
-- **一阶导数。** 精确模式支持 PennyLane 的 parameter-shift 与有限差分。有损模式通过 `allow_approximate_finite_diff=True` 显式启用有限差分。当前仅支持解析计算，原生梯度、广播参数求导、采样和噪声属于后续范围。
+- **一阶导数。** 无损模式的 `diff_method="device"` 和 `"best"` 提供原生 Jacobian、JVP、VJP，支持广播参数。无损模式也支持 PennyLane 的 parameter-shift 与有限差分。开启截断后，使用 `diff_method="device"` 并显式设置 `gradient_semantics="local_truncated"` 可求当前保留分支的导数。 `"approximate_rewind"` 提供估计 Jacobian 和 VJP。有损有限差分需设置 `allow_approximate_finite_diff=True`。
 
 可运行 [VQE 示例](examples/vqe.py) 查看如何使用 parameter-shift 优化电路。
 

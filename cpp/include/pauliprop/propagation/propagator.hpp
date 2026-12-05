@@ -223,36 +223,48 @@ inline void check_term_limit(std::size_t count, const PropagationOptions& option
     }
 }
 
-template <typename Sum>
-void add_expansion(Sum& output, const Operation& operation, const Term<PropagationWord>& term,
-                   const std::optional<std::array<Scalar, 2>>& rotation_trig) {
+using RotationTrig = std::optional<std::array<Scalar, 2>>;
+
+[[nodiscard]] inline RotationTrig prepare_trig(const Operation& operation) {
+    if (const auto* rotation = std::get_if<PauliRotationOperation>(&operation)) {
+        return std::array<Scalar, 2>{std::cos(rotation->angle), std::sin(rotation->angle)};
+    }
+    return std::nullopt;
+}
+
+template <typename Emit>
+void visit_expansion(const Operation& operation, const Term<PropagationWord>& term,
+                     const RotationTrig& rotation_trig, Emit&& emit) {
     std::visit(
-        [&output, &term, &rotation_trig](const auto& item) {
+        [&](const auto& item) {
             using Item = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<Item, CliffordOperation>) {
                 const auto mapped = apply_clifford(term.word, item.gate, item.wires);
-                Scalar sign = 1.0;
-                if (mapped.phase == Phase::Minus) {
-                    sign = -1.0;
-                } else if (mapped.phase != Phase::Plus) {
+                if (mapped.phase != Phase::Plus && mapped.phase != Phase::Minus) {
                     throw std::logic_error("Clifford conjugation produced an imaginary phase");
                 }
-                const auto coefficient = term.coeff * sign;
-                if (coefficient != 0.0) {
-                    output.add(mapped.word, coefficient);
-                }
+                const auto coeff = mapped.phase == Phase::Minus ? -term.coeff : term.coeff;
+                emit(Term<PropagationWord>{mapped.word, coeff});
             } else if constexpr (std::is_same_v<Item, PauliRotationOperation>) {
                 const auto& trig = rotation_trig.value();
                 const auto mapped = rotation_detail::apply_precomputed_rotation(
                     term, item.generator, trig[0], trig[1]);
                 for (std::size_t index = 0; index < mapped.size; ++index) {
-                    if (mapped.terms[index].coeff != 0.0) {
-                        output.add(mapped.terms[index].word, mapped.terms[index].coeff);
-                    }
+                    emit(mapped.terms[index]);
                 }
             }
         },
         operation);
+}
+
+template <typename Sum>
+void add_expansion(Sum& output, const Operation& operation, const Term<PropagationWord>& term,
+                   const RotationTrig& trig) {
+    visit_expansion(operation, term, trig, [&](const auto& mapped) {
+        if (mapped.coeff != 0.0) {
+            output.add(mapped.word, mapped.coeff);
+        }
+    });
 }
 
 inline void accumulate_discarded(PropagationStats& stats, const Term<PropagationWord>& term) {
@@ -282,41 +294,38 @@ void truncate(Sum& sum, const PropagationOptions& options, PropagationStats& sta
     });
 }
 
+inline Scalar overlap_word(const PropagationWord& word, const BasisState& state) {
+    unsigned parity = 0;
+    for (std::size_t limb = 0; limb < PropagationWord::limb_count; ++limb) {
+        if (word.x_masks()[limb] != 0) {
+            return 0.0;
+        }
+        parity += std::popcount(word.z_masks()[limb] & state.bits()[limb]);
+    }
+    return parity % 2 == 0 ? 1.0 : -1.0;
+}
+
 [[nodiscard]] inline Scalar overlap(const std::vector<Term<PropagationWord>>& terms,
                                     const BasisState& state) {
     Scalar result = 0.0;
     for (const auto& item : terms) {
-        bool has_x = false;
-        unsigned parity = 0;
-        for (std::size_t limb = 0; limb < PropagationWord::limb_count; ++limb) {
-            has_x = has_x || item.word.x_masks()[limb] != 0;
-            parity += std::popcount(item.word.z_masks()[limb] & state.bits()[limb]);
+        const auto next = result + (item.coeff * overlap_word(item.word, state));
+        if (!std::isfinite(next)) {
+            throw std::overflow_error("Expectation accumulation overflowed");
         }
-        if (!has_x) {
-            const auto contribution = parity % 2 == 0 ? item.coeff : -item.coeff;
-            const auto next = result + contribution;
-            if (!std::isfinite(next)) {
-                throw std::overflow_error("Expectation accumulation overflowed");
-            }
-            result = next;
-        }
+        result = next;
     }
     return result;
 }
 
-} // namespace propagation_detail
-
-// Hash is the temporary default until the sorted backend has a bulk builder.
-template <typename Sum = HashPauliSum<PropagationWord>>
-[[nodiscard]] PropagationResult propagate(const Circuit& circuit,
-                                          std::span<const Term<PropagationWord>> observable,
-                                          const PropagationOptions& options = {}) {
-    propagation_detail::validate_circuit(circuit, options);
+template <typename Sum>
+[[nodiscard]] Sum canonical_observable(const Circuit& circuit,
+                                       std::span<const Term<PropagationWord>> observable,
+                                       const PropagationOptions& options) {
     if (options.max_input_contributions && observable.size() > *options.max_input_contributions) {
         throw ResourceLimitError("Observable exceeded max_input_contributions");
     }
-    static_cast<void>(
-        propagation_detail::checked_byte_size(observable.size(), sizeof(Term<PropagationWord>)));
+    static_cast<void>(checked_byte_size(observable.size(), sizeof(Term<PropagationWord>)));
 
     Sum current;
     for (const auto& item : observable) {
@@ -326,43 +335,54 @@ template <typename Sum = HashPauliSum<PropagationWord>>
         current.add(item.word, item.coeff);
     }
     current.canonicalize();
-    propagation_detail::check_term_limit(current.size(), options);
+    check_term_limit(current.size(), options);
+    return current;
+}
 
+template <typename Sum>
+[[nodiscard]] Sum apply_and_merge(const Operation& gate,
+                                  const std::vector<Term<PropagationWord>>& input_terms,
+                                  const RotationTrig& trig, const PropagationOptions& options,
+                                  PropagationStats& stats) {
+    const auto candidate_count = expanded_count(gate, input_terms, trig);
+    check_term_limit(candidate_count, options);
+    update_counter(stats.generated_terms, candidate_count, "generated terms");
+
+    Sum merged;
+    merged.reserve(candidate_count);
+    for (const auto& item : input_terms) {
+        add_expansion(merged, gate, item, trig);
+    }
+    merged.canonicalize();
+    update_counter(stats.merged_terms, candidate_count - merged.size(), "merged terms");
+    stats.peak_terms = std::max(stats.peak_terms, merged.size());
+    return merged;
+}
+
+} // namespace propagation_detail
+
+// Hash is the temporary default until the sorted backend has a bulk builder.
+template <typename Sum = HashPauliSum<PropagationWord>>
+[[nodiscard]] PropagationResult propagate(const Circuit& circuit,
+                                          std::span<const Term<PropagationWord>> observable,
+                                          const PropagationOptions& options = {}) {
+    using namespace propagation_detail;
+    validate_circuit(circuit, options);
+    auto current = canonical_observable<Sum>(circuit, observable, options);
     PropagationStats stats;
     stats.peak_terms = current.size();
     for (auto gate = circuit.gates.rbegin(); gate != circuit.gates.rend(); ++gate) {
-        if (propagation_detail::is_noop(*gate)) {
+        if (is_noop(*gate)) {
             continue;
         }
-        const auto input_terms = current.snapshot_terms();
-        std::optional<std::array<Scalar, 2>> rotation_trig;
-        if (const auto* rotation = std::get_if<PauliRotationOperation>(&*gate)) {
-            rotation_trig = std::array<Scalar, 2>{
-                std::cos(rotation->angle),
-                std::sin(rotation->angle),
-            };
-        }
-        const auto candidate_count =
-            propagation_detail::expanded_count(*gate, input_terms, rotation_trig);
-        propagation_detail::check_term_limit(candidate_count, options);
-        propagation_detail::update_counter(stats.generated_terms, candidate_count,
-                                           "generated terms");
-
-        Sum merged;
-        merged.reserve(candidate_count);
-        for (const auto& item : input_terms) {
-            propagation_detail::add_expansion(merged, *gate, item, rotation_trig);
-        }
-        merged.canonicalize();
-        propagation_detail::update_counter(stats.merged_terms, candidate_count - merged.size(),
-                                           "merged terms");
-        stats.peak_terms = std::max(stats.peak_terms, merged.size());
-        propagation_detail::truncate(merged, options, stats);
+        auto merged = apply_and_merge<Sum>(*gate, current.snapshot_terms(), prepare_trig(*gate),
+                                           options, stats);
+        truncate(merged, options, stats);
         current = std::move(merged);
     }
 
     auto terms = current.snapshot_terms();
-    const auto expectation = propagation_detail::overlap(terms, circuit.initial_state);
+    const auto expectation = overlap(terms, circuit.initial_state);
     return {std::move(terms), expectation, stats};
 }
 
