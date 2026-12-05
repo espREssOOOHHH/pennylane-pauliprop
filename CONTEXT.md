@@ -98,3 +98,5 @@ Julia 1.12.7 / PauliPropagation.jl v0.9.2 双次导出字节一致，生成数�
 | Julia 1.12.7 与 PauliPropagation.jl 0.9.2 | 两次运行 `reference/julia/export_gradients.jl`，与仓库 fixture 字节一致 |
 | 双语 README 示例 | 期望值和原生梯度均通过 |
 | 独立环境运行 `python -m pytest -q` | 245/245 通过，含 Torch 2.15.0 和 [PennyLane 0.45.1 指定的 JAX/JAXlib 0.7.1](https://docs.pennylane.ai/en/stable/introduction/interfaces/jax.html) |
+
+上一轮 [CI 47516484524](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47516484524) 的 macOS quality 与 Linux ASan/UBSan 通过。Linux quality 的 LLVM 18 将 Catch2 展开的等式断言误报为链式比较。本轮沿用已有测试的括号写法消除误报，原有断言表达式与覆盖范围保持一致。
