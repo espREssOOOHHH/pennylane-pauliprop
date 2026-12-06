@@ -430,11 +430,9 @@ def test_device_resource_limits_reach_native_core():
     tape = qml.tape.QuantumScript([], [qml.expval(qml.Z(0))])
     with pytest.raises(RuntimeError, match="max_terms"):
         device.execute(tape)
-    for name in ("max_terms", "max_input_contributions", "max_weight"):
+    for name in ("max_terms", "max_input_contributions", "max_weight", "max_workspace_bytes"):
         with pytest.raises(ValueError):
             qml.device("pauliprop.cpu", wires=1, **{name: -1})
-    with pytest.raises(ValueError, match="workspace"):
-        qml.device("pauliprop.cpu", wires=1, max_workspace_bytes=0)
 
 
 def test_python_contribution_limit_counts_canonical_pauli_entries():

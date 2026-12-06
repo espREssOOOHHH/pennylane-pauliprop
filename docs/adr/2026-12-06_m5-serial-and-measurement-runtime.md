@@ -8,6 +8,8 @@ PennyLane 的独立前向调用在解析 observable 和 rotation generator 之�
 
 同一次 tape 中，工作线程处理互不共享可变状态的测量分区。主线程重新按输入索引汇总结果和诊断；同一批测量出现多个错误时，传播最早索引的错误。nanobind 在执行值类型 C++ 调用期间释放 GIL，返回 Python 容器前重新获取。设备 tracker 属于 Python 侧调用状态，并发调用测试不共享活动 tracker。
 
-Jacobian 和 JVP 支持同样的测量并行。VJP 串行流式归约，避免为多个测量提前保存完整 Jacobian。微分路径沿用 M4 的 Hash 与固定字长，因此用户选择 Sorted 只影响独立前向调用。标准 C++ 线程使并行执行不依赖 OpenMP 运行时。
+Jacobian、JVP 和 VJP 使用与前向相同的宽度派发。VJP 按窗口并发计算，按测量顺序归约，最多同时保留一个线程窗口的临时梯度行。Hash 微分保留每次测量的独立截断语义。Cached Reverse 在反扫时释放已经消费的 checkpoint。JVP 与 Rewind 复用快照存储。
 
-`max_workspace_bytes` 在完整的传播、分配器、排序临时空间和梯度缓存计量落地前继续显式拒绝。
+`max_workspace_bytes` 使用共享的受限 PMR 分配器，涵盖 Hash 容器、Sorted 排序临时缓冲、梯度 checkpoint、结构 support、并发结果窗口和候选块。限制绑定到每次 native tape，实际并行重叠决定峰值，接近上限时并发分配重叠可影响预算结果。Tracker 保持逐 tape 处理，以保留部分失败时的已完成记录。
+
+前向大单测量在每个候选块至少约 1,024 个输入词时启用前向块并行。候选扁平化保持原词顺序，继续按同样的稳定归并规则累加。普通多 tape 批次按 tape 入队并为每个 native 调用只分配一个线程。

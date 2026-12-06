@@ -621,8 +621,9 @@ TEST_CASE("Resource caps distinguish contributions from canonical terms", "[T12]
     REQUIRE((propagate(circuit, duplicates, options).terms.size() == 1));
     options.max_input_contributions = 0;
     REQUIRE_THROWS_AS(propagate(circuit, duplicates, options), ResourceLimitError);
+    options.max_input_contributions.reset();
     options.max_workspace_bytes = 1;
-    REQUIRE_THROWS_AS(propagate(circuit, duplicates, options), std::invalid_argument);
+    REQUIRE_THROWS_AS(propagate(circuit, duplicates, options), ResourceLimitError);
     REQUIRE_THROWS_AS(
         propagation_detail::checked_byte_size(std::numeric_limits<std::size_t>::max(), 2),
         ResourceLimitError);
@@ -862,5 +863,38 @@ TEST_CASE("Multiple seeds compare propagation backends and dense expectations", 
                     (std::abs(dense - hashed.expectation) <= hashed.stats.discarded_l1 + 1e-10));
             }
         }
+    }
+}
+
+TEST_CASE("Parallel candidate chunks preserve sorted reduction across chunk boundaries", "[T32]") {
+    const Circuit circuit{
+        12,
+        BasisState::zero(12),
+        {PauliRotationOperation{PropagationWord::from_string("YIIIIIIIIIII"), 0.4}},
+    };
+    Observable observable;
+    for (unsigned index = 0; index < 4096U; ++index) {
+        PropagationWord word{12};
+        word.set(0, (index % 2U == 0) ? Pauli::X : Pauli::Z);
+        for (Wire wire = 1; wire < circuit.num_wires; ++wire) {
+            if ((index & (1U << wire)) != 0U) {
+                word.set(wire, Pauli::Z);
+            }
+        }
+        observable.push_back({word, (index % 3U == 0) ? 0.25 : -0.125});
+    }
+    PropagationOptions options;
+    options.min_abs_coeff = 0.07;
+    for (const std::size_t threads : {2, 4, 8}) {
+        WorkspaceResource workspace;
+        using Backend = SortedPauliSum<PropagationWord>;
+        const auto serial =
+            propagate_expectation<Backend, PropagationWord>(circuit, observable, options);
+        const auto parallel =
+            propagation_detail::expectation_in_workspace<Backend, PropagationWord>(
+                circuit, observable, options, &workspace, threads);
+        CHECK((parallel.expectation == serial.expectation));
+        CHECK((std::pair{parallel.stats.generated_terms, parallel.stats.discarded_l1} ==
+               std::pair{serial.stats.generated_terms, serial.stats.discarded_l1}));
     }
 }

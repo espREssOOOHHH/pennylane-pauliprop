@@ -10,7 +10,7 @@
 | M2 | 已验收并合入 develop | T07–T15 的 C++ 部分；完整 JSON 驱动逐门及全电路 oracle、多种子差分、基础 benchmark；Linux/macOS quality 与 Linux ASan/UBSan 远端 CI 通过 |
 | M3 | 已完成并纳入 v0.0.1 发布基线 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
 | M4 | 已通过本地与远端验收并合入 develop | T21–T31，原生一阶微分及 Julia Rewind 数值对照 |
-| M5 | 前向与测量并行切片已实现 | T32–T34 首轮验收。余下全工作区字节预算、微分窄字长和缓冲复用、流式并行 VJP、跨 tape 与单门项级并行，以及更广的性能对照 |
+| M5 | 已实现并通过本地验收 | T32–T34。原生工作区预算、全路径字宽派发、固定顺序并行 VJP、tape 与候选块并行已接入 |
 | M6 | 未开始 | T35–T36 发布、wheel/许可/平台矩阵 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 在 M2/M3 显式拒绝，不是已实现的内存预算。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md)。
@@ -136,3 +136,17 @@ Apple Clang 21.0.0，16-wire H 门，前后版本各五次 Release 采样中位�
 PennyLane 的 65-wire 混合电路、16 个测量，1/2/4/8 线程 Jacobian 中位数分别为 53.67/37.90/31.78/26.07 ms。16-wire Clifford 纯前向 Hash 案例的单线程耗时最低。原始数据位于构建目录 `build/m5`，重跑方法见 [benchmark README](benchmarks/README.md)。当前样本用于本机基线，跨平台和跨模拟器性能仍待测量。
 
 首轮 [CI 47609021282](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47609021282) 的 macOS 15 runner 使用 LLVM 18，其 libc++ 缺少 `std::jthread`。兼容修复使用拥有型作用域对象回收 `std::thread`，保留线程启动失败和模拟异常时的回收保证。
+
+## M5 最终实现与基准（2026-12-06）
+
+以 `7891ea5` 为基线，完成每 tape 原生工作区的受限分配器与 Tracker 峰值、Hash 微分字长派发、VJP 有界窗口和缓存释放。并行按独立 tape、测量或大型前向候选块选一个层级。详见 [运行实现 ADR](docs/adr/2026-12-06_m5-serial-and-measurement-runtime.md)。
+
+| 验收 | 本轮结果 |
+|---|---|
+| T32 | Hash/Sorted、1/2/4/8 线程、多 tape 与大单测量候选块，Jacobian/JVP/VJP 的数值与输出顺序通过。固定顺序 VJP 覆盖 Exact、LocalTruncated 和 ApproximateRewind。跨 64/128/256-bit 容量分界的窄字长微分覆盖工作区变化。 |
+| T33 | 测试覆盖字节预算恰好达到实测峰值、少一个字节拒绝、分配回收、并发错误后可重试、GIL 释放路径与异常顺序。49 项基线增加至 51 项 CTest，ASan/UBSan 和 TSan 各 51 项通过。隔离 wheel 含 Autograd、Torch 2.15.0 与 JAX/JAXlib 0.7.1 的 347 项 pytest 全部通过。 |
+| T34 | 98 组 Release 配置均完成。包括小宽度 `default.qubit`、两种前向后端、无损与有损梯度、每 tape 的原生工作区峰值和进程 RSS。匹配基准的最大绝对数值差为 1.67e-16。Julia 1.12.7 / PauliPropagation.jl v0.9.2 完成四种 Hadamard 规模的首次调用、预热与稳态采样，输出值逐项验证。 |
+
+本地环境为 macOS 27.2.1 arm64、Homebrew LLVM 23.1.6、CPython 3.13.18、PennyLane 0.45.1。通过 `./scripts/check.sh` 的 51 项 CTest、338 项默认 pytest、静态检查、VQE 与 Release 冒烟。独立 core sanitizer 使用 Apple Clang 21.0.0。实测基于本节代码内容的工作区，远端验证以审查提交对应 CI 为准。
+
+65-wire 混合电路含 16 个测量，Exact VJP 在 1/2/4/8 线程的本机中位数为 33.10/23.87/16.28/12.47 ms。线程数增加时，实测工作区峰值也受各测量重叠影响。原始数据为 `build/m5/runtime-final.json`、`build/m5/runtime-final.csv` 和 `build/m5/julia-forward.csv`。

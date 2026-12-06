@@ -32,3 +32,18 @@ uses 16 measurements and runs with 1, 2, 4 and 8 threads. Every output is
 checked against the serial Hash result. JSON includes the platform, toolchain
 description, Git revision, wall times, median absolute deviation, accuracy checks and the benchmark process peak RSS. Results
 with small tapes may be dominated by Python and worker-startup costs.
+
+The M5 matrix includes exact Jacobian and VJP, fixed-mask truncated Jacobian,
+and Rewind VJP. Reported errors compare each thread configuration with the
+same serial semantics and, where applicable, the untruncated gradient. The
+small-width forward cases also run against PennyLane's `default.qubit`.
+A separate tracker pass records the native workspace peak, term counts and
+discarded norm. This instrumentation is outside the timed samples.
+
+The pinned Julia reference can run the matching 16-wire Hadamard workload.
+First-call time, warmups and steady samples are labeled separately:
+
+```sh
+JULIA_NUM_THREADS=1 julia --startup-file=no --project=reference/julia \
+  reference/julia/benchmark_forward.jl > build/m5/julia-forward.csv
+```

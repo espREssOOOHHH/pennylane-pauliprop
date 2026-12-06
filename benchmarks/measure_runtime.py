@@ -1,4 +1,4 @@
-"""Collect raw PennyLane forward and Jacobian timings against a serial reference."""
+"""Collect PennyLane forward and derivative timings against serial references."""
 
 import argparse
 import csv
@@ -41,7 +41,7 @@ def make_tape(width, depth, measurements, *, mixed):
     return qml.tape.QuantumScript(operations, observables, trainable_params=slots)
 
 
-def run_case(operation, tape, samples, warmups, expected):
+def run_case(device, operation, tape, samples, warmups, expected, exact):
     for _ in range(warmups):
         operation(tape)
     durations = []
@@ -56,6 +56,10 @@ def run_case(operation, tape, samples, warmups, expected):
     difference = actual - reference
     reference_norm = np.linalg.norm(reference)
     actual_norm = np.linalg.norm(actual)
+    with qml.Tracker(device) as tracker:
+        operation(tape)
+    peak_workspace = max(tracker.history.get("peak_workspace_bytes", [0]))
+    forward_stats = tracker.history.get("pauli_stats", [()])
     median = statistics.median(durations)
     return {
         "status": "ok",
@@ -69,49 +73,91 @@ def run_case(operation, tape, samples, warmups, expected):
         "direction_cosine": float(np.dot(actual, reference) / (actual_norm * reference_norm))
         if actual_norm and reference_norm
         else None,
+        "max_absolute_error_vs_exact": (
+            float(np.max(np.abs(actual - exact.ravel()))) if exact is not None else None
+        ),
+        "peak_workspace_bytes": peak_workspace or None,
+        "peak_terms": max((row["peak_terms"] for row in forward_stats[0]), default=None),
+        "discarded_l1": sum(row["discarded_l1"] for row in forward_stats[0]),
         "samples_ns": durations,
     }
 
 
+def native_operation(device, mode, weights):
+    if mode == "forward":
+        return device.execute
+    if mode == "jacobian":
+        return lambda tape: device.execute_and_compute_derivatives(tape)[1]
+    return lambda tape: device.execute_and_compute_vjp(tape, weights)[1]
+
+
 def measurements(samples, warmups, widths):
-    for width in widths:
-        for workload, mode in (
-            ("clifford", "forward"),
-            ("mixed", "forward"),
-            ("mixed", "jacobian"),
-        ):
-            depth = 5 if workload == "clifford" else 3
-            tape = make_tape(width, depth=depth, measurements=16, mixed=workload == "mixed")
-            serial = qml.device("pauliprop.cpu", wires=width)
-            baseline = serial.execute if mode == "forward" else serial.compute_derivatives
-            expected = None
-            backends = ("hash", "sorted") if mode == "forward" else ("hash",)
-            for storage, threads in itertools.product(backends, (1, 2, 4, 8)):
-                metadata = {
-                    "workload": workload,
-                    "mode": mode,
-                    "wires": width,
-                    "gates": len(tape.operations),
-                    "measurements": len(tape.measurements),
-                    "trainable_parameters": len(tape.trainable_params),
-                    "storage": storage if mode == "forward" else "gradient_hash",
-                    "threads": threads,
+    workloads = (
+        ("clifford", "forward", "exact"),
+        ("mixed", "forward", "exact"),
+        ("mixed", "jacobian", "exact"),
+        ("mixed", "vjp", "exact"),
+        ("mixed", "jacobian", "local_truncated"),
+        ("mixed", "vjp", "approximate_rewind"),
+    )
+    for width, (workload, mode, semantics) in itertools.product(widths, workloads):
+        depth = 5 if workload == "clifford" else 3
+        cutoff = 0.0 if semantics == "exact" else 0.04
+        weights = tuple(np.linspace(-0.6, 0.7, 16))
+        tape = make_tape(width, depth=depth, measurements=len(weights), mixed=workload == "mixed")
+        serial = qml.device(
+            "pauliprop.cpu", wires=width, min_abs_coeff=cutoff, gradient_semantics=semantics
+        )
+        baseline = native_operation(serial, mode, weights)
+        expected = None
+        exact = None
+        backends = ("hash", "sorted") if mode == "forward" else ("hash",)
+        for storage, threads in itertools.product(backends, (1, 2, 4, 8)):
+            metadata = {
+                "workload": workload,
+                "mode": mode,
+                "semantics": semantics,
+                "min_abs_coeff": cutoff,
+                "wires": width,
+                "gates": len(tape.operations),
+                "measurements": len(tape.measurements),
+                "trainable_parameters": len(tape.trainable_params),
+                "storage": storage if mode == "forward" else "gradient_hash",
+                "threads": threads,
+            }
+            device = qml.device(
+                "pauliprop.cpu",
+                wires=width,
+                storage=storage,
+                threads=threads,
+                min_abs_coeff=cutoff,
+                gradient_semantics=semantics,
+            )
+            operation = native_operation(device, mode, weights)
+            try:
+                if expected is None:
+                    expected = np.asarray(baseline(tape))
+                    if cutoff:
+                        exact_device = qml.device("pauliprop.cpu", wires=width)
+                        exact = np.asarray(native_operation(exact_device, mode, weights)(tape))
+                result = run_case(device, operation, tape, samples, warmups, expected, exact)
+            except (MemoryError, RuntimeError) as error:
+                if isinstance(error, RuntimeError) and "exceeded max_" not in str(error):
+                    raise
+                result = {
+                    "status": "resource_limit",
+                    "resource_error": str(error),
+                    "samples_ns": [],
                 }
-                device = qml.device("pauliprop.cpu", wires=width, storage=storage, threads=threads)
-                operation = device.execute if mode == "forward" else device.compute_derivatives
-                try:
-                    if expected is None:
-                        expected = np.asarray(baseline(tape))
-                    result = run_case(operation, tape, samples, warmups, expected)
-                except (MemoryError, RuntimeError) as error:
-                    if isinstance(error, RuntimeError) and "exceeded max_" not in str(error):
-                        raise
-                    result = {
-                        "status": "resource_limit",
-                        "resource_error": str(error),
-                        "samples_ns": [],
-                    }
-                yield {**metadata, **result}
+            yield {**metadata, **result}
+        if width <= 8 and mode == "forward" and expected is not None:
+            dense = qml.device("default.qubit", wires=width)
+
+            def dense_forward(tape, dense=dense):
+                return qml.execute((tape,), dense, diff_method=None)[0]
+
+            result = run_case(dense, dense_forward, tape, samples, warmups, expected, None)
+            yield {**metadata, **result, "storage": "default.qubit", "threads": None}
 
 
 def main():
@@ -119,7 +165,7 @@ def main():
     parser.add_argument("output", type=Path, help="output name without a file extension")
     parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--warmups", type=int, default=2)
-    parser.add_argument("--widths", type=int, nargs="+", default=[16, 65])
+    parser.add_argument("--widths", type=int, nargs="+", default=[8, 16, 65])
     parser.add_argument("--build", required=True, help="compiler, build type and relevant flags")
     args = parser.parse_args()
     if args.samples < 1 or args.warmups < 0 or any(not 1 <= w <= 512 for w in args.widths):

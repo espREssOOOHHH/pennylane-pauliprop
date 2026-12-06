@@ -59,7 +59,7 @@ print(qml.grad(circuit)(angle))  # -0.389418342...
 
 For non-JIT JAX with Rewind, keep `device_vjp=False` so PennyLane can multiply the estimated Jacobian. Set propagation and gradient limits on the device constructor.
 
-Use `storage="sorted"` to select the sorted forward backend and `threads=4` to parallelize independent measurements. The defaults are Hash and one thread. Native reverse-mode VJP streams one measurement gradient at a time.
+Select the sorted forward backend with `storage="sorted"` and enable parallel execution with `threads=4`. Use `max_workspace_bytes` to limit native scratch per tape. PennyLane Tracker reports its peak as `peak_workspace_bytes`. The defaults are Hash and one thread.
 
 See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
 

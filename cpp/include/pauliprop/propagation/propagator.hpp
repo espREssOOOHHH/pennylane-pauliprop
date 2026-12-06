@@ -1,9 +1,11 @@
 #ifndef PENNYLANE_PAULIPROP_PROPAGATION_PROPAGATOR_HPP
 #define PENNYLANE_PAULIPROP_PROPAGATION_PROPAGATOR_HPP
 
+#include <pauliprop/detail/ordered_workers.hpp>
 #include <pauliprop/kernels/clifford.hpp>
 #include <pauliprop/kernels/pauli_rotation.hpp>
 #include <pauliprop/storage/pauli_sum.hpp>
+#include <pauliprop/storage/workspace.hpp>
 
 #include <algorithm>
 #include <array>
@@ -12,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory_resource>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -95,7 +98,7 @@ struct PropagationOptions {
     std::optional<std::size_t> max_terms;
     // Raw observable entries, including duplicates and cancelling contributions.
     std::optional<std::size_t> max_input_contributions;
-    // Reserved for a future bounded-workspace engine; any value is rejected.
+    // Native live scratch allocation limit, in bytes.
     std::optional<std::size_t> max_workspace_bytes;
 };
 
@@ -119,11 +122,6 @@ struct PropagationResult {
     PropagationStats stats;
 };
 
-class ResourceLimitError : public std::runtime_error {
-  public:
-    using std::runtime_error::runtime_error;
-};
-
 namespace propagation_detail {
 
 [[nodiscard]] inline std::size_t checked_count_add(std::size_t lhs, std::size_t rhs) {
@@ -143,9 +141,6 @@ namespace propagation_detail {
 inline void validate_options(const PropagationOptions& options) {
     if (!std::isfinite(options.min_abs_coeff) || options.min_abs_coeff < 0.0) {
         throw std::invalid_argument("min_abs_coeff must be finite and non-negative");
-    }
-    if (options.max_workspace_bytes) {
-        throw std::invalid_argument("max_workspace_bytes is not implemented");
     }
 }
 
@@ -244,12 +239,13 @@ template <typename Word>
 
 template <typename Word, typename Emit>
 void visit_expansion(const BasicOperation<Word>& operation, const Term<Word>& term,
-                     const RotationTrig& rotation_trig, Emit&& emit) {
+                     const RotationTrig& rotation_trig, Emit&& emit, bool inverse = false) {
     std::visit(
         [&](const auto& item) {
             using Item = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<Item, CliffordOperation>) {
-                const auto mapped = apply_clifford(term.word, item.gate, item.wires);
+                const auto gate = inverse ? inverse_clifford(item.gate) : item.gate;
+                const auto mapped = apply_clifford(term.word, gate, item.wires);
                 if (mapped.phase != Phase::Plus && mapped.phase != Phase::Minus) {
                     throw std::logic_error("Clifford conjugation produced an imaginary phase");
                 }
@@ -267,14 +263,44 @@ void visit_expansion(const BasicOperation<Word>& operation, const Term<Word>& te
         operation);
 }
 
-template <typename Sum, typename Word>
-void add_expansion(Sum& output, const BasicOperation<Word>& operation, const Term<Word>& term,
-                   const RotationTrig& trig) {
-    visit_expansion<Word>(operation, term, trig, [&](const auto& mapped) {
-        if (mapped.coeff != 0.0) {
-            output.add(mapped.word, mapped.coeff);
+template <typename Word, typename Emit>
+void generate_candidates(const BasicOperation<Word>& gate, std::span<const Term<Word>> input,
+                         const RotationTrig& trig, Emit&& emit, std::pmr::memory_resource* memory,
+                         bool inverse, std::size_t threads) {
+    const auto generate_range = [&](std::span<const Term<Word>> source, const auto& output) {
+        for (const auto& term : source) {
+            visit_expansion(
+                gate, term, trig,
+                [&](const auto& mapped) {
+                    if (mapped.coeff != 0.0) {
+                        output(mapped);
+                    }
+                },
+                inverse);
         }
-    });
+    };
+    constexpr std::size_t minimum_chunk = 1024;
+    const auto workers = std::min(threads, input.size() / minimum_chunk);
+    if (workers <= 1) {
+        generate_range(input, emit);
+        return;
+    }
+    std::pmr::vector<std::pmr::vector<Term<Word>>> chunks(workers, memory);
+    for_ordered_workers(
+        workers, workers,
+        [&](std::size_t index) {
+            const auto begin = worker_detail::partition_start(input.size(), workers, index);
+            const auto end = worker_detail::partition_start(input.size(), workers, index + 1);
+            auto& chunk = chunks[index];
+            generate_range(input.subspan(begin, end - begin),
+                           [&](const auto& mapped) { chunk.push_back(mapped); });
+        },
+        memory);
+    for (const auto& chunk : chunks) {
+        for (const auto& candidate : chunk) {
+            emit(candidate);
+        }
+    }
 }
 
 template <typename Word>
@@ -329,23 +355,37 @@ template <typename Word>
     return result;
 }
 
+template <typename Word>
+using WorkspaceSorted = SortedPauliSum<Word, std::pmr::polymorphic_allocator<Term<Word>>>;
+
+template <typename Sum> [[nodiscard]] Sum make_sum(std::pmr::memory_resource* memory) {
+    if constexpr (std::is_constructible_v<Sum, std::pmr::memory_resource*>) {
+        return Sum{memory};
+    } else {
+        if (memory != std::pmr::get_default_resource()) {
+            throw std::invalid_argument("Custom storage does not support max_workspace_bytes");
+        }
+        return Sum{};
+    }
+}
+
 template <typename Sum, typename Word>
-[[nodiscard]] Sum canonical_observable(const BasicCircuit<Word>& circuit,
-                                       std::span<const Term<Word>> observable,
-                                       const PropagationOptions& options) {
+[[nodiscard]] Sum
+canonical_observable(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> observable,
+                     const PropagationOptions& options, std::pmr::memory_resource* memory) {
     if (options.max_input_contributions && observable.size() > *options.max_input_contributions) {
         throw ResourceLimitError("Observable exceeded max_input_contributions");
     }
     static_cast<void>(checked_byte_size(observable.size(), sizeof(Term<Word>)));
 
-    Sum current;
+    auto current = make_sum<Sum>(memory);
     for (const auto& item : observable) {
         if (item.word.num_wires() != circuit.num_wires) {
             throw std::invalid_argument("Observable word has the wrong wire count");
         }
     }
-    if constexpr (std::is_same_v<Sum, SortedPauliSum<Word>>) {
-        std::vector<Term<Word>> staging(observable.begin(), observable.end());
+    if constexpr (std::is_same_v<Sum, WorkspaceSorted<Word>>) {
+        std::pmr::vector<Term<Word>> staging(observable.begin(), observable.end(), memory);
         current.replace_contributions(staging);
     } else {
         for (const auto& item : observable) {
@@ -359,18 +399,19 @@ template <typename Sum, typename Word>
 
 template <typename Sum, typename Word>
 [[nodiscard]] Sum apply_and_merge(const BasicOperation<Word>& gate,
-                                  const std::vector<Term<Word>>& input_terms,
-                                  const RotationTrig& trig, const PropagationOptions& options,
-                                  PropagationStats& stats) {
+                                  std::span<const Term<Word>> input_terms, const RotationTrig& trig,
+                                  const PropagationOptions& options, PropagationStats& stats,
+                                  std::pmr::memory_resource* memory, bool inverse = false,
+                                  std::size_t threads = 1) {
     const auto candidate_count = expanded_count<Word>(gate, input_terms, trig);
     check_term_limit(candidate_count, options);
     update_counter(stats.generated_terms, candidate_count, "generated terms");
 
-    Sum merged;
+    auto merged = make_sum<Sum>(memory);
     merged.reserve(candidate_count);
-    for (const auto& item : input_terms) {
-        add_expansion(merged, gate, item, trig);
-    }
+    generate_candidates(
+        gate, input_terms, trig, [&](const auto& term) { merged.add(term.word, term.coeff); },
+        memory, inverse, threads);
     merged.canonicalize();
     update_counter(stats.merged_terms, candidate_count - merged.size(), "merged terms");
     stats.peak_terms = std::max(stats.peak_terms, merged.size());
@@ -380,12 +421,15 @@ template <typename Sum, typename Word>
 template <typename Sum, typename Word>
 [[nodiscard]] auto propagate_sum(const BasicCircuit<Word>& circuit,
                                  std::span<const Term<Word>> observable,
-                                 const PropagationOptions& options) {
+                                 const PropagationOptions& options,
+                                 std::pmr::memory_resource* memory, std::size_t threads) {
     validate_circuit(circuit, options);
-    auto current = canonical_observable<Sum>(circuit, observable, options);
+    using ActiveSum =
+        std::conditional_t<std::is_same_v<Sum, SortedPauliSum<Word>>, WorkspaceSorted<Word>, Sum>;
+    auto current = canonical_observable<ActiveSum>(circuit, observable, options, memory);
     PropagationStats stats;
     stats.peak_terms = current.size();
-    std::vector<Term<Word>> staging;
+    std::pmr::vector<Term<Word>> staging{memory};
     for (auto gate = circuit.gates.rbegin(); gate != circuit.gates.rend(); ++gate) {
         if (is_noop(*gate)) {
             continue;
@@ -398,18 +442,26 @@ template <typename Sum, typename Word>
             update_counter(stats.generated_terms, count, "generated terms");
             staging.clear();
             staging.reserve(count);
-            for (const auto& item : input) {
-                visit_expansion(*gate, item, trig, [&staging](const auto& mapped) {
-                    if (mapped.coeff != 0.0) {
-                        staging.push_back(mapped);
-                    }
-                });
-            }
+            generate_candidates(
+                *gate, input, trig, [&](const auto& term) { staging.push_back(term); }, memory,
+                false, threads);
             current.replace_contributions(staging);
             update_counter(stats.merged_terms, count - current.size(), "merged terms");
             stats.peak_terms = std::max(stats.peak_terms, current.size());
         } else {
-            current = apply_and_merge<Sum>(*gate, current.snapshot_terms(), trig, options, stats);
+            if constexpr (requires { current.snapshot_into(staging); }) {
+                current.snapshot_into(staging);
+            } else {
+                const auto snapshot = current.snapshot_terms();
+                staging.assign(snapshot.begin(), snapshot.end());
+            }
+            auto merged = apply_and_merge<ActiveSum, Word>(*gate, staging, trig, options, stats,
+                                                           memory, false, threads);
+            if constexpr (requires { current.exchange_contents(merged); }) {
+                current.exchange_contents(merged);
+            } else {
+                current = std::move(merged);
+            }
         }
         truncate<Word>(current, options, stats);
     }
@@ -423,17 +475,33 @@ struct ExpectationResult {
     PropagationStats stats;
 };
 
+namespace propagation_detail {
+
+template <typename Sum, typename Word>
+[[nodiscard]] ExpectationResult
+expectation_in_workspace(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> observable,
+                         const PropagationOptions& options, std::pmr::memory_resource* memory,
+                         std::size_t threads = 1) {
+    auto [sum, stats] = propagate_sum<Sum, Word>(circuit, observable, options, memory, threads);
+    if constexpr (std::is_same_v<Sum, SortedPauliSum<Word>>) {
+        return {overlap<Word>(sum.canonical_terms(), circuit.initial_state), stats};
+    } else if constexpr (requires { sum.workspace_snapshot(memory); }) {
+        return {overlap<Word>(sum.workspace_snapshot(memory), circuit.initial_state), stats};
+    } else {
+        return {overlap<Word>(sum.snapshot_terms(), circuit.initial_state), stats};
+    }
+}
+
+} // namespace propagation_detail
+
 template <typename Sum, typename Word = PropagationWord>
 [[nodiscard]] ExpectationResult propagate_expectation(const BasicCircuit<Word>& circuit,
                                                       std::span<const Term<Word>> observable,
                                                       const PropagationOptions& options = {}) {
-    using namespace propagation_detail;
-    auto [sum, stats] = propagate_sum<Sum, Word>(circuit, observable, options);
-    if constexpr (std::is_same_v<Sum, SortedPauliSum<Word>>) {
-        return {overlap<Word>(sum.canonical_terms(), circuit.initial_state), stats};
-    } else {
-        return {overlap<Word>(sum.snapshot_terms(), circuit.initial_state), stats};
-    }
+    WorkspaceResource workspace{options.max_workspace_bytes};
+    auto* memory = options.max_workspace_bytes ? &workspace : std::pmr::get_default_resource();
+    return propagation_detail::expectation_in_workspace<Sum, Word>(circuit, observable, options,
+                                                                   memory);
 }
 
 template <typename Sum = HashPauliSum<PropagationWord>>
@@ -441,7 +509,9 @@ template <typename Sum = HashPauliSum<PropagationWord>>
                                           std::span<const Term<PropagationWord>> observable,
                                           const PropagationOptions& options = {}) {
     using namespace propagation_detail;
-    auto [sum, stats] = propagate_sum<Sum>(circuit, observable, options);
+    WorkspaceResource workspace{options.max_workspace_bytes};
+    auto* memory = options.max_workspace_bytes ? &workspace : std::pmr::get_default_resource();
+    auto [sum, stats] = propagate_sum<Sum>(circuit, observable, options, memory, 1);
     auto terms = sum.snapshot_terms();
     const auto expectation = overlap<PropagationWord>(terms, circuit.initial_state);
     return {std::move(terms), expectation, stats};

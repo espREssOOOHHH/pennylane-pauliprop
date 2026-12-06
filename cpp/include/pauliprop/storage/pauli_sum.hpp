@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
+#include <memory>
+#include <memory_resource>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -41,11 +44,42 @@ inline void check_dimension(const std::optional<Wire>& expected, Wire actual) {
     }
 }
 
+// A tracked resource must also own the stable sort scratch.
+template <typename Terms, typename Compare> void stable_sort_terms(Terms& terms, Compare less) {
+    if constexpr (requires { terms.get_allocator().resource(); }) {
+        if (terms.get_allocator().resource() != std::pmr::get_default_resource()) {
+            Terms scratch{terms.get_allocator()};
+            if (terms.size() > 1) {
+                scratch.reserve(terms.size());
+            }
+            for (std::size_t run = 1; run < terms.size();) {
+                scratch.clear();
+                auto first = terms.cbegin();
+                const auto last = terms.cend();
+                while (first != last) {
+                    const auto size = static_cast<std::size_t>(last - first);
+                    const auto middle = first + static_cast<std::ptrdiff_t>(std::min(run, size));
+                    const auto right = static_cast<std::size_t>(last - middle);
+                    const auto end = middle + static_cast<std::ptrdiff_t>(std::min(run, right));
+                    std::merge(first, middle, middle, end, std::back_inserter(scratch), less);
+                    first = end;
+                }
+                terms.swap(scratch);
+                if (run >= terms.size() - run) {
+                    break;
+                }
+                run *= 2;
+            }
+            return;
+        }
+    }
+    std::stable_sort(terms.begin(), terms.end(), less);
+}
+
 // Stable ordering preserves each word's insertion order during FP64 reduction.
 // Preflight sums before compacting; reuse the vector's existing storage.
-template <typename Word> void canonicalize_terms(std::vector<Term<Word>>& terms) {
-    std::stable_sort(terms.begin(), terms.end(),
-                     [](const auto& lhs, const auto& rhs) { return lhs.word < rhs.word; });
+template <typename Terms> void canonicalize_terms(Terms& terms) {
+    stable_sort_terms(terms, [](const auto& lhs, const auto& rhs) { return lhs.word < rhs.word; });
     Scalar accumulated = 0.0;
     for (std::size_t index = 0; index < terms.size(); ++index) {
         if (index == 0 || terms[index - 1].word != terms[index].word) {
@@ -75,6 +109,9 @@ template <typename Word> void canonicalize_terms(std::vector<Term<Word>>& terms)
 // Invalid inputs and overflow leave the logical sum and dimension unchanged.
 template <typename Word> class HashPauliSum {
   public:
+    explicit HashPauliSum(std::pmr::memory_resource* memory = std::pmr::get_default_resource())
+        : coefficients_{memory} {}
+
     void add(const Word& word, Scalar coeff) {
         detail::check_coefficient(coeff);
         const auto result = detail::checked_sum(find(word), coeff);
@@ -110,15 +147,34 @@ template <typename Word> class HashPauliSum {
         }
     }
 
-    // Owning, sorted copy for serialization, diagnostics, and reference tests.
-    [[nodiscard]] std::vector<Term<Word>> snapshot_terms() const {
-        std::vector<Term<Word>> result;
+    template <typename Terms> void snapshot_into(Terms& result) const {
+        result.clear();
         result.reserve(coefficients_.size());
         for_each_term(
             [&result](const Word& word, Scalar coeff) { result.push_back({word, coeff}); });
         std::sort(result.begin(), result.end(),
                   [](const auto& lhs, const auto& rhs) { return lhs.word < rhs.word; });
+    }
+
+    [[nodiscard]] std::vector<Term<Word>> snapshot_terms() const {
+        std::vector<Term<Word>> result;
+        snapshot_into(result);
         return result;
+    }
+
+    [[nodiscard]] std::pmr::vector<Term<Word>>
+    workspace_snapshot(std::pmr::memory_resource* memory) const {
+        std::pmr::vector<Term<Word>> result{memory};
+        snapshot_into(result);
+        return result;
+    }
+
+    void exchange_contents(HashPauliSum& other) {
+        if (coefficients_.get_allocator() != other.coefficients_.get_allocator()) {
+            throw std::invalid_argument("PauliSum allocators must match before swapping");
+        }
+        coefficients_.swap(other.coefficients_);
+        num_wires_.swap(other.num_wires_);
     }
 
     void clear() noexcept {
@@ -136,12 +192,16 @@ template <typename Word> class HashPauliSum {
     [[nodiscard]] std::optional<Wire> num_wires() const noexcept { return num_wires_; }
 
   private:
-    std::unordered_map<Word, Scalar, PauliWordHash<Word>> coefficients_;
+    std::pmr::unordered_map<Word, Scalar, PauliWordHash<Word>> coefficients_;
     std::optional<Wire> num_wires_;
 };
 
-template <typename Word> class SortedPauliSum {
+template <typename Word, typename Allocator = std::allocator<Term<Word>>> class SortedPauliSum {
   public:
+    using Terms = std::vector<Term<Word>, Allocator>;
+
+    explicit SortedPauliSum(const Allocator& allocator = {}) : terms_{allocator} {}
+
     void add(const Word& word, Scalar coeff) {
         detail::check_coefficient(coeff);
         // Validate before appending, matching HashPauliSum's failure boundary.
@@ -155,7 +215,10 @@ template <typename Word> class SortedPauliSum {
     // Sort and reduce a caller-owned staging buffer before committing it. On
     // failure this sum is unchanged; the staging buffer may have been reordered.
     // After success the caller receives the previous storage for reuse.
-    void replace_contributions(std::vector<Term<Word>>& staging) {
+    void replace_contributions(Terms& staging) {
+        if (terms_.get_allocator() != staging.get_allocator()) {
+            throw std::invalid_argument("PauliSum staging allocator must match the destination");
+        }
         std::optional<Wire> dimension;
         if (!staging.empty()) {
             dimension = staging.front().word.num_wires();
@@ -224,7 +287,7 @@ template <typename Word> class SortedPauliSum {
     }
 
     [[nodiscard]] std::vector<Term<Word>> snapshot_terms() const {
-        auto result = terms_;
+        std::vector<Term<Word>> result(terms_.begin(), terms_.end());
         if (!canonicalized_) {
             detail::canonicalize_terms(result);
         }
@@ -245,7 +308,7 @@ template <typename Word> class SortedPauliSum {
     [[nodiscard]] std::optional<Wire> num_wires() const noexcept { return num_wires_; }
 
   private:
-    std::vector<Term<Word>> terms_;
+    Terms terms_;
     bool canonicalized_ = true;
     std::optional<Wire> num_wires_;
 };

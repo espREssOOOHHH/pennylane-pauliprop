@@ -5,7 +5,7 @@
 | 文档属性 | 值 |
 |---|---|
 | 文档编号 | PP-SDS-001 |
-| 版本 | 0.1.5-draft |
+| 版本 | 0.1.6-draft |
 | 日期 | 2026-12-06 |
 | 软件版本 | 0.0.2 |
 | 状态 | M5 性能与执行 |
@@ -145,7 +145,7 @@ struct Truncation {
 struct ResourceLimits {
     std::optional<std::size_t> max_terms;
     std::optional<std::size_t> max_input_contributions;
-    std::optional<std::size_t> max_workspace_bytes; // M5; rejected by M2/M3
+    std::optional<std::size_t> max_workspace_bytes; // native live scratch bytes per tape
 };
 struct Options {
     Storage storage = Storage::Auto;
@@ -231,7 +231,7 @@ PauliRotation 分支最多产生两项；Clifford 为带符号的置换，一项
 
 每个门之后，先 merge 再截断。P0 按 `abs(c)<epsilon` 且 epsilon>0 删除，weight 超过 max_weight 删除。恰好等于阈值保留；weight 等于上限保留。阈值为 0、max_weight=None 即无损模式。初始 observable 不主动截断（零门电路需得到原期望值）；该决策若与 Julia 某些路径不同，基准须注明。
 
-M2 的 `max_terms` 限制初始 canonical 非零词数及每门非零 pre-merge 候选数；初始重复贡献可在归并前超过此数，并不受物理分配上限保护。`max_input_contributions` 单独限制原始 observable 贡献数，含重复及相消项；零值禁止任何原始贡献。传播在构建初始 sum 前检查贡献数和字节乘法溢出，门展开在候选分配前检查 `max_terms`。`max_workspace_bytes` 的真实全工作区计量留待 M5，M2 对任何设置显式拒绝；不得称其已生效。未来内存预算须包含当前项、快照、候选、排序、梯度与线程工作区。top-K 为 P1，有明确 tie-breaker 才能引入。
+M2 的 `max_terms` 限制初始 canonical 非零词数及每门非零 pre-merge 候选数；初始重复贡献可在归并前超过此数，并不受物理分配上限保护。`max_input_contributions` 单独限制原始 observable 贡献数，含重复及相消项；零值禁止任何原始贡献。传播在构建初始 sum 前检查贡献数和字节乘法溢出，门展开在候选分配前检查 `max_terms`。M5 的 `max_workspace_bytes` 按 tape 限制原生工作区的实时分配字节，包括解析后的 observable、当前项、快照、候选、排序、梯度缓存和线程工作缓冲。预算前置于原生分配，超限显式报错。top-K 为 P1，有明确 tie-breaker 才能引入。
 
 误差诊断：每步去掉的系数向量 d_t，在酉传播下 `|f-f̃| ≤ Σ_t ||d_t||_1`（使用 Pauli 算符范数为 1 和酉共轭保持范数；不含浮点误差）。记录 `discarded_l1`、`discarded_l2_squared`（统计而非普适误差界）、`peak_terms`、`generated_terms`、`merged_terms`、`discarded_terms`。该界只针对期望值，不提供梯度误差保证。不要为获得看似物理的输出而 clamp expectation 到 [-1,1]；近似可能违反原算符谱界，应如实返回并提供诊断。
 
@@ -343,7 +343,7 @@ def circuit(theta):
 
 无损模式下 `diff_method="best"` 默认使用原生设备梯度。截断下使用 `diff_method="device"` 时，必须显式设置 `gradient_semantics="local_truncated"` 或 `"approximate_rewind"`。纯前向可设置 `diff_method=None`；有损有限差分须设置 `allow_approximate_finite_diff=True`。
 
-`gradient_engine` 接受 `"auto"`、`"cached_reverse"`、`"rewind"`，引擎和语义不兼容时构造失败。JVP 固定走 Forward AD。 `max_gradient_terms` 默认 1,000,000，限制 Cached Reverse 保存的 primal/结构词条和当前结构 support、Forward AD 每步归并容器的不同 tangent 键（包括尚未清理的相消零键），以及 Rewind 每步结构 support。传入零 cotangent 时，VJP 仍按同样的每测量预算执行。设备资源由构造参数设置，非空 `ExecutionConfig.device_options` 将被拒绝。它是词条计数，不是总内存或 RSS 限制；`max_workspace_bytes` 仍由设备显式拒绝。 `max_weight`、`max_terms`、`max_input_contributions` 继续转发至传播核心。
+`gradient_engine` 接受 `"auto"`、`"cached_reverse"`、`"rewind"`，引擎和语义不兼容时构造失败。JVP 固定走 Forward AD。 `max_gradient_terms` 默认 1,000,000，限制 Cached Reverse 保存的 primal/结构词条和当前结构 support、Forward AD 每步归并容器的不同 tangent 键（包括尚未清理的相消零键），以及 Rewind 每步结构 support。传入零 cotangent 时，VJP 仍按同样的每测量预算执行。设备资源由构造参数设置，非空 `ExecutionConfig.device_options` 将被拒绝。它按词条计数。`max_workspace_bytes` 独立限制原生工作分配，两种上限同时生效。 `max_weight`、`max_terms`、`max_input_contributions` 继续转发至传播核心。
 
 设备接受固定 wires 或从 tape 推导动态 wires，统一映射为内部连续索引，并在传播前检查原始 tape 所有 wires；拒绝超过 512 wires。只接受开头单个 BasisState、解析 expectation 和已支持的 Pauli observable。原始可微 tape 上的训练 observable 系数在梯度展开前拒绝；固定实系数允许。未知操作/测量、有限 shots、噪声与中途测量显式拒绝。
 
@@ -442,9 +442,11 @@ dependencies = ["pennylane>=0.45.1,<0.46"]
 
 nanobind 在转换输入后释放 GIL，纯 C++ 计算期间以拥有输入或在绑定调用期间有效的借用输入为界；输出构建和异常翻译前重新获得 GIL。Python 可并发发起独立调用，每次独立持有工作区和结果。设备 tracker 的计数对象不用于并发写入。
 
-M5 已支持构造参数 `storage="hash"|"sorted"` 和正整数 `threads`。无参数时使用 Hash 和单线程。前向路径按物理宽度选择 1/2/4/8 个 limbs。Sorted 前向用事务式批量归并和两个词条向量交替作为当前结果和展开缓冲，等词贡献保持原顺序。CPU 使用标准 C++ 线程并发处理同一 tape 的独立测量，并行路径保持输出顺序；并发失败按测量索引重抛。Jacobian/JVP 以同样的测量粒度并行，使用 Hash 微分存储及现有宽字长。VJP 逐测量归约，保持单梯度行存储和确定性累加。设备的 `storage` 控制独立前向执行，联合微分的前向值来自对应微分引擎。线程数只控制一次调用的测量并行，同一个调用不会启动嵌套线程组。
+设备构造参数 `storage="hash"|"sorted"` 控制独立前向，原生微分使用 Hash。前向和微分按物理宽度选择 1/2/4/8 个 limbs。Sorted 前向采用事务式批量归并并交替复用词条向量。默认 Hash 与单线程。
 
-全工作区字节预算、跨 tape/单门项级并行、Sorted 微分及更深的缓冲复用仍为后续范围。对可选 OpenMP 不作运行时依赖。同配置同平台重复运行应稳定；不同字长或存储后端的截断统计浮点归约顺序可能不同，使用契约容差。
+`threads` 控制一次执行的并行层级。没有活动 tracker 的多 tape 调度以 tape 分配线程。单 tape 以内优先按测量并发，单测量的大型独立前向可按连续候选块生成。不同层级不嵌套启用。候选块按输入顺序归并，梯度 VJP 使用最多 `threads` 行的窗口并按测量顺序加权累加。输出及异常按输入顺序处理。带 tracker 的多 tape 调用按 tape 依次记录，保留已完成 tape 的记录。相同后端、字宽和线程配置的数值顺序固定，跨后端的浮点诊断按容差比较。
+
+`max_workspace_bytes` 的作用域为每个 native tape。并发测量和块级候选共享该 tape 的计量对象。多个 tape 各有独立预算。计量覆盖 native scratch 的实时申请字节，包含已分配容量和分配器收到的请求大小。已序列化的不可变输入、拥有型 API 输出、系统线程栈与运行库内部开销独立于这项限制。Tracker 的 `peak_workspace_bytes` 记录每次 native tape 的实测工作区峰值，分开于进程 RSS。
 
 错误分类：`InvalidCircuit`, `UnsupportedOperation`, `UnsupportedMeasurement`, `UnsupportedGradient`, `ResourceLimitExceeded`, `NumericalError`。在 bindings 映射为明确 Python 异常；公开消息含 gate/tape index 或资源统计，但不包含无关用户数据。禁止 fast-math 默认开启；ASan/UBSan/TSan（支持时）覆盖相位、宽位移、排序归并、并发和生命周期。
 

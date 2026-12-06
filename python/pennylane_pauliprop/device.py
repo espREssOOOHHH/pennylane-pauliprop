@@ -1,7 +1,9 @@
 """Analytic PennyLane Device for the native Pauli propagation core."""
 
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from itertools import islice
 
 import numpy as np
 import pennylane as qml
@@ -83,12 +85,11 @@ class PauliPropagationDevice(Device):
             raise ValueError("Finite shots are not supported")
         if not math.isfinite(min_abs_coeff) or min_abs_coeff < 0:
             raise ValueError("min_abs_coeff must be finite and non-negative")
-        if max_workspace_bytes is not None:
-            raise ValueError("max_workspace_bytes is unsupported")
         for name, value in (
             ("max_weight", max_weight),
             ("max_terms", max_terms),
             ("max_input_contributions", max_input_contributions),
+            ("max_workspace_bytes", max_workspace_bytes),
         ):
             if value is not None and (
                 isinstance(value, bool) or not isinstance(value, int) or value < 0
@@ -117,6 +118,7 @@ class PauliPropagationDevice(Device):
         self.max_weight = max_weight
         self.max_terms = max_terms
         self.max_input_contributions = max_input_contributions
+        self.max_workspace_bytes = max_workspace_bytes
         self.allow_approximate_finite_diff = allow_approximate_finite_diff
         self.gradient_semantics = gradient_semantics
         self.max_gradient_terms = max_gradient_terms
@@ -436,20 +438,57 @@ class PauliPropagationDevice(Device):
         )
         self.tracker.record()
 
+    def _run_tape_jobs(self, jobs, tape_count, kernel):
+        # Tracker-visible calls keep completed-tape accounting on the caller.
+        if self.tracker.active or self.threads == 1 or tape_count < 2:
+            for tape, arguments, tail in jobs:
+                yield tape, arguments, kernel(*arguments, self.threads, *tail)
+            return
+
+        def run(job):
+            tape, arguments, tail = job
+            return tape, arguments, kernel(*arguments, 1, *tail)
+
+        # Lower Python tapes on the caller and queue at most one worker window.
+        workers = min(tape_count, self.threads)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            while True:
+                window = []
+                preparation_error = None
+                try:
+                    window.extend(islice(jobs, workers))
+                except Exception as error:
+                    preparation_error = error
+                yield from pool.map(run, window)
+                if preparation_error is not None:
+                    raise preparation_error
+                if len(window) < workers:
+                    break
+
     def execute(self, circuits, execution_config=None):
         """Execute an analytic batch, preserving independent observable truncation."""
         self._validate_config(execution_config)
         single = isinstance(circuits, qml.tape.QuantumScript)
-        tapes = (circuits,) if single else circuits
+        tapes = (circuits,) if single else tuple(circuits)
+        tracker_active = self.tracker.active
+        kernel = _core.execute_native_with_stats if tracker_active else _core.execute_native
+        jobs = (
+            (
+                tape,
+                (*self._serialize(tape), *self._propagation_options(), self.storage),
+                (self.max_workspace_bytes,),
+            )
+            for tape in tapes
+        )
         results = []
-        for tape in tapes:
-            serialized = self._serialize(tape)
-            arguments = (*serialized, *self._propagation_options(), self.storage, self.threads)
-            if self.tracker.active:
-                values, raw_stats = _core.execute_native_with_stats(*arguments)
-                self._record_execution(tape, serialized, values, raw_stats)
+        for tape, arguments, result in self._run_tape_jobs(jobs, len(tapes), kernel):
+            if tracker_active:
+                values, raw_stats, peak = result
+                self._record_execution(
+                    tape, arguments, values, raw_stats, peak_workspace_bytes=peak
+                )
             else:
-                values = _core.execute_native(*arguments)
+                values = result
             results.append(self._measurements(values))
         if self.tracker.active:
             self.tracker.update(batches=1, batch_len=len(results))
@@ -474,25 +513,35 @@ class PauliPropagationDevice(Device):
             vectors = (products,) if single else tuple(products)
             if len(vectors) != len(tapes):
                 raise ValueError("Derivative product batch must match circuit batch")
+
+        def jobs():
+            for tape, vector in zip(tapes, vectors, strict=True):
+                serialized, slots = self._serialize(tape, differentiated=True)
+                if kind != "derivative":
+                    vector = np.asarray(vector)
+                    if vector.dtype.kind not in "biuf" or vector.ndim > 1:
+                        raise ValueError("Derivative products require real scalar or vector inputs")
+                    vector = np.atleast_1d(vector).tolist()
+                yield (
+                    tape,
+                    (
+                        *serialized,
+                        slots,
+                        self._propagation_options(),
+                        self.gradient_semantics,
+                        self.max_gradient_terms,
+                        vector if kind == "jvp" else None,
+                        vector if kind == "vjp" else None,
+                    ),
+                    (self.max_workspace_bytes, self.tracker.active),
+                )
+
         values = []
         derivatives = []
-        for tape, vector in zip(tapes, vectors, strict=True):
-            serialized, slots = self._serialize(tape, differentiated=True)
-            if kind != "derivative":
-                vector = np.asarray(vector)
-                if vector.dtype.kind not in "biuf" or vector.ndim > 1:
-                    raise ValueError("Derivative products require real scalar or vector inputs")
-                vector = np.atleast_1d(vector).tolist()
-            forward, derivative, stats, boundary, rewind_stats = _core.differentiate_native(
-                *serialized,
-                slots,
-                self._propagation_options(),
-                self.gradient_semantics,
-                self.max_gradient_terms,
-                vector if kind == "jvp" else None,
-                vector if kind == "vjp" else None,
-                self.threads,
-            )
+        for tape, serialized, result in self._run_tape_jobs(
+            jobs(), len(tapes), _core.differentiate_native
+        ):
+            forward, derivative, stats, boundary, rewind_stats, peak = result
             values.append(self._measurements(forward))
             if kind == "vjp":
                 derivatives.append(np.asarray(derivative[0]))
@@ -506,7 +555,10 @@ class PauliPropagationDevice(Device):
                     )
                 )
             if self.tracker.active:
-                diagnostics = {"near_truncation_boundary": tuple(boundary)}
+                diagnostics = {
+                    "near_truncation_boundary": tuple(boundary),
+                    "peak_workspace_bytes": peak,
+                }
                 if rewind_stats:
                     diagnostics["rewind_stats"] = tuple(
                         dict(zip(_STAT_NAMES, row, strict=True)) for row in rewind_stats
