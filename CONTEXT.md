@@ -9,8 +9,8 @@
 | M0–M1 | 已完成 | T01–T06；代数、存储、Julia 参考环境、工具链 |
 | M2 | 已验收并合入 develop | T07–T15 的 C++ 部分；完整 JSON 驱动逐门及全电路 oracle、多种子差分、基础 benchmark；Linux/macOS quality 与 Linux ASan/UBSan 远端 CI 通过 |
 | M3 | 已完成并纳入 v0.0.1 发布基线 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
-| M4 | v0.0.2 已实现并通过本地验收 | T21–T31，原生一阶微分及 Rewind 数值对照；远端 CI 待核验 |
-| M5 | 未开始 | T32–T34；Sorted 事务式 bulk builder、复用缓冲、窄字宽派发、完整 workspace 预算、仅 expectation 的结果路径 |
+| M4 | 已通过本地与远端验收并合入 develop | T21–T31，原生一阶微分及 Julia Rewind 数值对照 |
+| M5 | 前向与测量并行切片已实现 | T32–T34 首轮验收。余下全工作区字节预算、微分窄字长和缓冲复用、流式并行 VJP、跨 tape 与单门项级并行，以及更广的性能对照 |
 | M6 | 未开始 | T35–T36 发布、wheel/许可/平台矩阵 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 在 M2/M3 显式拒绝，不是已实现的内存预算。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md)。
@@ -113,3 +113,24 @@ Julia 1.12.7 / PauliPropagation.jl v0.9.2 双次导出字节一致，生成数�
 | 79–80 / T31 | 书面明确前向边界、逆向重建指标和部分批次 tracker 行为，拒绝无效每次调用资源覆盖 |
 
 macOS 27.2.1 arm64 本地验证使用 LLVM 23.1.6、CPython 3.13.18、PennyLane 0.45.1。常规环境通过 291 项 Python 测试，9 项可选框架用例由独立 wheel 环境覆盖。macOS arm64 wheel 的 300 项 Python 测试全部通过，含 Torch 2.15.0、JAX/JAXlib 0.7.1。核心 ASan/UBSan 通过 47 项。Julia 1.12.7 与 PauliPropagation.jl 0.9.2 的两次导出与仓库 fixture 字节一致。
+
+## M5 前向与测量并行（2026-12-06）
+
+本轮在 `feature/20261206-m5-performance` 上从 `a2bffda` 开始。基线 [develop CI 47604687540](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47604687540) 三项均通过。设计见 [M5 ADR](docs/adr/2026-12-06_m5-serial-and-measurement-runtime.md)。
+
+| 验收 | 本轮覆盖 |
+|---|---|
+| T32 | C++ 现有 Julia fixture 对照 Hash 和 Sorted，新增 C++ 原子批量归并、1/2/4/8 线程顺序与异常回归。Python 在两种前向后端上重复验证线程配置，测试 1–512 wires 的宽度边界、Jacobian 和错误后恢复 |
+| T33 | macOS arm64、Apple Clang 21.0.0 下独立 core ASan/UBSan、TSan 各通过 49 项。Python 并发测试覆盖原生 GIL 释放路径的独立调用、结果所有权和异常翻译 |
+| T34 | Release 下输出单门 Hash/Sorted 对照和 40 组 PennyLane forward/Jacobian 配置的原始 JSON/CSV。各配置的结果与同语义串行参考一致 |
+
+macOS 27.2.1 arm64、Homebrew LLVM 23.1.6 和 CPython 3.13.18 下，`./scripts/check.sh` 通过 49 项 CTest、312 项 pytest、Ruff、clang-format、clang-tidy、VQE 和 Release benchmark 冒烟。隔离 Release wheel 通过 321 项 pytest，含 Torch 2.15.0 与 JAX/JAXlib 0.7.1。
+
+Apple Clang 21.0.0，16-wire H 门，前后版本各五次 Release 采样中位数，单位 ms。
+
+| 前向后端 | 2,000 项 M4 → M5 | 4,000 项 | 8,000 项 | 16,000 项 |
+|---|---:|---:|---:|---:|
+| Hash | 0.764 → 0.548 | 1.561 → 1.123 | 3.213 → 2.318 | 6.897 → 5.019 |
+| Sorted | 6.949 → 0.210 | 27.656 → 0.377 | 108.936 → 0.920 | 431.491 → 1.810 |
+
+PennyLane 的 65-wire 混合电路、16 个测量，1/2/4/8 线程 Jacobian 中位数分别为 53.67/37.90/31.78/26.07 ms。16-wire Clifford 纯前向 Hash 案例的单线程耗时最低。原始数据位于构建目录 `build/m5`，重跑方法见 [benchmark README](benchmarks/README.md)。当前样本用于本机基线，跨平台和跨模拟器性能仍待测量。

@@ -1,6 +1,6 @@
-# Native propagation scaling baseline
+# Propagation and device benchmarks
 
-Build a Release binary and record its CSV output:
+Build and run the native scaling benchmark:
 
 ```sh
 cmake -S . -B build/benchmark -G Ninja -DCMAKE_BUILD_TYPE=Release -DPAULIPROP_BUILD_PYTHON=OFF -DPAULIPROP_BUILD_BENCHMARKS=ON
@@ -8,13 +8,27 @@ cmake --build build/benchmark
 ./build/benchmark/pauliprop_bench
 ```
 
-The benchmark constructs 16-wire distinct I/Z words and propagates them through one H gate. Timed work includes the initial sum construction, one gate, and final sorted snapshot. Each configuration runs once; timings are a scaling smoke test, not a statistically stable performance claim. The sorted backend remains a correctness reference because its public atomic `add` scans dirty entries.
+The program propagates 2,000–16,000 distinct 16-wire I/Z words through a single
+Hadamard. The measurement includes the initial sum, one gate and a final sorted
+snapshot. The quality gate uses it as a smoke test. For comparisons, run the
+program multiple times under the same build and hardware conditions.
 
-On 2026-12-02, macOS 27.2.1 arm64, Apple Clang 21.0.0, Release build:
+## PennyLane runtime samples
 
-| Backend | 2,000 | 4,000 | 8,000 | 16,000 |
-|---|---:|---:|---:|---:|
-| Hash ms | 2.65 | 1.61 | 3.51 | 7.09 |
-| Sorted ms | 18.43 | 31.64 | 110.84 | 435.62 |
+Install the Release extension into the project environment, then collect raw
+CSV samples and JSON metadata:
 
-The hash backend is the temporary propagation default. Runtime width dispatch is tracked for M5; this M2 engine still uses `PauliWord<8>` for every circuit width.
+```sh
+source scripts/dev-env.sh
+uv sync --locked --group dev --reinstall-package pennylane-pauliprop
+mkdir -p build/m5
+uv run --no-sync python benchmarks/measure_runtime.py build/m5/runtime --build 'Clang 23.1.6 Release'
+```
+
+The script uses seed 20261206, two warmups and five measured repetitions by
+default. It measures Clifford and mixed analytical forward execution with Hash
+and Sorted, and exact Jacobians with the Hash gradient engine. Each workload
+uses 16 measurements and runs with 1, 2, 4 and 8 threads. Every output is
+checked against the serial Hash result. JSON includes the platform, toolchain
+description, Git revision, wall times, median absolute deviation, accuracy checks and the benchmark process peak RSS. Results
+with small tapes may be dominated by Python and worker-startup costs.

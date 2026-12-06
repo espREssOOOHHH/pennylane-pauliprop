@@ -8,7 +8,9 @@ option(PAULIPROP_BUILD_PYTHON "Build the nanobind Python extension" ON)
 option(PAULIPROP_BUILD_TESTS "Build the C++ unit tests" OFF)
 option(PAULIPROP_BUILD_BENCHMARKS "Build native scaling benchmarks" OFF)
 
+find_package(Threads REQUIRED)
 add_library(pauliprop_core INTERFACE)
+target_link_libraries(pauliprop_core INTERFACE Threads::Threads)
 target_include_directories(
     pauliprop_core
     INTERFACE
@@ -78,6 +80,7 @@ if(PAULIPROP_BUILD_TESTS)
     add_executable(
         pauliprop_tests
         cpp/tests/test_toolchain.cpp
+        cpp/tests/test_ordered_workers.cpp
         cpp/tests/test_gradient.cpp
         cpp/tests/test_pauli_algebra.cpp
         cpp/tests/test_clifford.cpp

@@ -160,13 +160,13 @@ inline GradientResult cached_reverse(const Circuit& circuit, std::span<const Ter
         check_budget(cached, budget);
         auto retained = next_support(support, gate, trig, merged, options, budget - cached,
                                      result.near_truncation_boundary);
-        truncate(merged, options, result.stats);
+        truncate<Word>(merged, options, result.stats);
         trace.push_back({index - 1, trig, std::move(primal), std::move(support)});
         primal = std::move(merged);
         support = std::move(retained);
         terms = primal.snapshot_terms();
     }
-    result.expectation = overlap(terms, circuit.initial_state);
+    result.expectation = overlap<Word>(terms, circuit.initial_state);
 
     Coefficients dual;
     for (const auto& word : support) {
@@ -255,11 +255,11 @@ inline GradientResult rewind(const Circuit& circuit, std::span<const Term<Word>>
         primal = apply_and_merge<Coefficients>(gate, terms, trig, options, result.stats);
         support = next_support(support, gate, trig, primal, options, budget,
                                result.near_truncation_boundary);
-        truncate(primal, options, result.stats);
+        truncate<Word>(primal, options, result.stats);
         observe(RewindTraceView{index - 1, terms, primal, support, result.stats});
         terms = primal.snapshot_terms();
     }
-    result.expectation = overlap(terms, circuit.initial_state);
+    result.expectation = overlap<Word>(terms, circuit.initial_state);
 
     Coefficients dual;
     for (const auto& word : support) {
@@ -295,7 +295,7 @@ inline GradientResult rewind(const Circuit& circuit, std::span<const Term<Word>>
         const auto trig = prepare_trig(inverse);
         primal = apply_and_merge<Coefficients>(inverse, terms, trig, options, undo_stats);
         support = next_support(support, inverse, trig, primal, options, budget, undo_boundary);
-        truncate(primal, options, undo_stats);
+        truncate<Word>(primal, options, undo_stats);
 
         Coefficients previous_dual;
         for (const auto& term : dual.snapshot_terms()) {
@@ -406,7 +406,7 @@ differentiate_jvp(const Circuit& circuit, std::span<const Term<PropagationWord>>
                     (passes_weight(word, options) && near_boundary(coeff, options));
             });
         }
-        truncate(merged, options, result.stats);
+        truncate<Word>(merged, options, result.stats);
 
         const auto slot = std::lower_bound(slots.begin(), slots.end(), index - 1);
         const auto scale = slot != slots.end() && *slot == index - 1
@@ -416,8 +416,8 @@ differentiate_jvp(const Circuit& circuit, std::span<const Term<PropagationWord>>
                                     gradient_options.max_gradient_terms);
         terms = merged.snapshot_terms();
     }
-    result.expectation = overlap(terms, circuit.initial_state);
-    result.gradient.push_back(overlap(tangent.snapshot_terms(), circuit.initial_state));
+    result.expectation = overlap<Word>(terms, circuit.initial_state);
+    result.gradient.push_back(overlap<Word>(tangent.snapshot_terms(), circuit.initial_state));
     return result;
 }
 

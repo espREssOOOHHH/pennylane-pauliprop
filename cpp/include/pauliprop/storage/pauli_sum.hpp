@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -149,6 +150,32 @@ template <typename Word> class SortedPauliSum {
         terms_.push_back({word, coeff});
         num_wires_ = word.num_wires();
         canonicalized_ = false;
+    }
+
+    // Sort and reduce a caller-owned staging buffer before committing it. On
+    // failure this sum is unchanged; the staging buffer may have been reordered.
+    // After success the caller receives the previous storage for reuse.
+    void replace_contributions(std::vector<Term<Word>>& staging) {
+        std::optional<Wire> dimension;
+        if (!staging.empty()) {
+            dimension = staging.front().word.num_wires();
+        }
+        for (const auto& term : staging) {
+            detail::check_dimension(dimension, term.word.num_wires());
+            detail::check_coefficient(term.coeff);
+        }
+        detail::canonicalize_terms(staging);
+        terms_.swap(staging);
+        num_wires_ = dimension;
+        canonicalized_ = true;
+    }
+
+    // Invalidation follows vector storage. Dirty sums must be canonicalized first.
+    [[nodiscard]] std::span<const Term<Word>> canonical_terms() const {
+        if (!canonicalized_) {
+            throw std::logic_error("PauliSum canonical view requires a canonicalized sum");
+        }
+        return terms_;
     }
 
     [[nodiscard]] Scalar find(const Word& word) const {

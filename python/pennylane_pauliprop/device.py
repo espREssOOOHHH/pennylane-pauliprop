@@ -68,11 +68,17 @@ class PauliPropagationDevice(Device):
         max_terms=None,
         max_input_contributions=None,
         max_workspace_bytes=None,
+        storage="hash",
+        threads=1,
         allow_approximate_finite_diff=False,
         gradient_engine="auto",
         gradient_semantics="exact",
         max_gradient_terms=1_000_000,
     ):
+        if storage not in ("hash", "sorted"):
+            raise ValueError("storage must be 'hash' or 'sorted'")
+        if isinstance(threads, bool) or not isinstance(threads, int) or threads <= 0:
+            raise ValueError("threads must be a positive integer")
         if shots is not None:
             raise ValueError("Finite shots are not supported")
         if not math.isfinite(min_abs_coeff) or min_abs_coeff < 0:
@@ -114,6 +120,8 @@ class PauliPropagationDevice(Device):
         self.allow_approximate_finite_diff = allow_approximate_finite_diff
         self.gradient_semantics = gradient_semantics
         self.max_gradient_terms = max_gradient_terms
+        self.storage = storage
+        self.threads = threads
 
     def setup_execution_config(self, config=None, circuit=None):
         """Select native first derivatives or leave explicit transforms to PennyLane."""
@@ -436,7 +444,7 @@ class PauliPropagationDevice(Device):
         results = []
         for tape in tapes:
             serialized = self._serialize(tape)
-            arguments = (*serialized, *self._propagation_options())
+            arguments = (*serialized, *self._propagation_options(), self.storage, self.threads)
             if self.tracker.active:
                 values, raw_stats = _core.execute_native_with_stats(*arguments)
                 self._record_execution(tape, serialized, values, raw_stats)
@@ -483,6 +491,7 @@ class PauliPropagationDevice(Device):
                 self.max_gradient_terms,
                 vector if kind == "jvp" else None,
                 vector if kind == "vjp" else None,
+                self.threads,
             )
             values.append(self._measurements(forward))
             if kind == "vjp":

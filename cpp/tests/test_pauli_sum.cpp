@@ -9,6 +9,7 @@
 #include <limits>
 #include <map>
 #include <random>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -351,4 +352,33 @@ TEST_CASE("Hash and sorted-vector sums merge, find, cancel, sort, and clear term
 TEST_CASE("Each backend preserves exact binary sums across insertion orders", "[T06]") {
     verify_random_insertion_order<pauliprop::HashPauliSum<Word>>();
     verify_random_insertion_order<pauliprop::SortedPauliSum<Word>>();
+}
+
+TEST_CASE("Sorted bulk replacement is atomic and preserves contribution order", "[T32]") {
+    using pauliprop::Scalar;
+    using pauliprop::SortedPauliSum;
+    using pauliprop::Term;
+    const auto x_word = Word::from_string("X");
+    const auto z_word = Word::from_string("Z");
+    SortedPauliSum<Word> sum;
+    sum.add(x_word, 7.0);
+    std::vector<Term<Word>> candidates{
+        {z_word, 1e16},
+        {x_word, 3.0},
+        {z_word, -1e16},
+        {z_word, 1.0},
+    };
+    sum.replace_contributions(candidates);
+    CHECK((sum.find(x_word) == 3.0));
+    CHECK((sum.find(z_word) == 1.0));
+    CHECK((candidates.size() == 1));
+    CHECK((candidates.front().coeff == 7.0));
+
+    const auto large = std::numeric_limits<Scalar>::max();
+    candidates = {{x_word, large}, {x_word, large}};
+    CHECK_THROWS_AS(sum.replace_contributions(candidates), std::overflow_error);
+    CHECK((sum.find(x_word) == 3.0));
+    candidates = {{x_word, 1.0}, {Word::from_string("ZZ"), 2.0}};
+    CHECK_THROWS_AS(sum.replace_contributions(candidates), std::invalid_argument);
+    CHECK((sum.find(z_word) == 1.0));
 }

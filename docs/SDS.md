@@ -5,10 +5,10 @@
 | 文档属性 | 值 |
 |---|---|
 | 文档编号 | PP-SDS-001 |
-| 版本 | 0.1.4-draft |
+| 版本 | 0.1.5-draft |
 | 日期 | 2026-12-06 |
 | 软件版本 | 0.0.2 |
-| 状态 | M4 原生一阶微分 |
+| 状态 | M5 性能与执行 |
 | 项目暂定名 | `pennylane-pauliprop` |
 | C++ 核心库 | `libpauliprop` |
 | Device 名称 | `pauliprop.cpu` |
@@ -440,7 +440,11 @@ dependencies = ["pennylane>=0.45.1,<0.46"]
 
 核心接口建议集中在 `execute_batch`, `jacobian_batch`, `jvp_batch`, `vjp_batch`, `execute_and_jacobian_batch`, `execute_and_vjp_batch`, `execute_and_jvp_batch`。每个接口接收已校验的 IR batch 与 Options；不强制所有 tapes 拥有相同 k/p。结果由 C++ owning buffers 承载，Python 转换后拥有明确 lifetime；不得返回指向复用 workspace 的悬空 view。
 
-nanobind 在转换输入后释放 GIL，纯 C++ 计算期间不触及 Python 对象；输出构建和异常翻译前重新获得 GIL。支持 Python 中多次独立调用，每次独立 workspace。线程数默认 1；P0 优先采用独立 tapes/observables 的并行及按 chunk 的候选生成、确定性 merge；OpenMP 可选，未启用时明确单线程能力。禁止嵌套并行过度订阅。P1 再实现长期 owner 分区的 ShardedPauliSum。确定性模式要求固定合并/归约顺序；不同平台 libm 及浮点舍入不要求 bitwise 一致，但必须满足数值容差。单平台同线程配置重复执行应稳定，跨线程数的数值差异需测试记录。
+nanobind 在转换输入后释放 GIL，纯 C++ 计算期间以拥有输入或在绑定调用期间有效的借用输入为界；输出构建和异常翻译前重新获得 GIL。Python 可并发发起独立调用，每次独立持有工作区和结果。设备 tracker 的计数对象不用于并发写入。
+
+M5 已支持构造参数 `storage="hash"|"sorted"` 和正整数 `threads`。无参数时使用 Hash 和单线程。前向路径按物理宽度选择 1/2/4/8 个 limbs。Sorted 前向用事务式批量归并和两个词条向量交替作为当前结果和展开缓冲，等词贡献保持原顺序。CPU 使用标准 C++ 线程并发处理同一 tape 的独立测量，并行路径保持输出顺序；并发失败按测量索引重抛。Jacobian/JVP 以同样的测量粒度并行，使用 Hash 微分存储及现有宽字长。VJP 逐测量归约，保持单梯度行存储和确定性累加。设备的 `storage` 控制独立前向执行，联合微分的前向值来自对应微分引擎。线程数只控制一次调用的测量并行，同一个调用不会启动嵌套线程组。
+
+全工作区字节预算、跨 tape/单门项级并行、Sorted 微分及更深的缓冲复用仍为后续范围。对可选 OpenMP 不作运行时依赖。同配置同平台重复运行应稳定；不同字长或存储后端的截断统计浮点归约顺序可能不同，使用契约容差。
 
 错误分类：`InvalidCircuit`, `UnsupportedOperation`, `UnsupportedMeasurement`, `UnsupportedGradient`, `ResourceLimitExceeded`, `NumericalError`。在 bindings 映射为明确 Python 异常；公开消息含 gate/tape index 或资源统计，但不包含无关用户数据。禁止 fast-math 默认开启；ASan/UBSan/TSan（支持时）覆盖相位、宽位移、排序归并、并发和生命周期。
 

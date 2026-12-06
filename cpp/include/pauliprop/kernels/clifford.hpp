@@ -221,6 +221,76 @@ template <std::size_t Limbs>
     return two_wire_z_image<Limbs>(num_wires, gate, wires[0], wires[1], wire);
 }
 
+// Build local tables from the generator-image reference. Every entry is a
+// signed tensor product on the operated wires only.
+inline Product<PauliWord<1>> local_clifford_reference(const PauliWord<1>& word, CliffordGate gate,
+                                                      std::span<const Wire> wires) {
+    unsigned y_count = 0;
+    for (std::size_t limb = 0; limb < 1; ++limb) {
+        y_count += std::popcount(word.x_masks()[limb] & word.z_masks()[limb]);
+    }
+    Product<PauliWord<1>> result{
+        PauliWord<1>{word.num_wires()},
+        static_cast<Phase>(y_count % 4U),
+    };
+    for (std::size_t limb = 0; limb < 1; ++limb) {
+        auto set_bits = word.x_masks()[limb];
+        while (set_bits != 0) {
+            const auto wire = static_cast<Wire>((limb * 64) + std::countr_zero(set_bits));
+            result = detail::compose_products(
+                result, detail::x_generator_image<1>(word.num_wires(), gate, wires, wire));
+            set_bits &= set_bits - 1;
+        }
+    }
+    for (std::size_t limb = 0; limb < 1; ++limb) {
+        auto set_bits = word.z_masks()[limb];
+        while (set_bits != 0) {
+            const auto wire = static_cast<Wire>((limb * 64) + std::countr_zero(set_bits));
+            result = detail::compose_products(
+                result, detail::z_generator_image<1>(word.num_wires(), gate, wires, wire));
+            set_bits &= set_bits - 1;
+        }
+    }
+    return result;
+}
+
+struct CliffordImage {
+    Pauli first;
+    Pauli second;
+    Phase phase;
+};
+
+inline std::size_t local_index(Pauli first, Pauli second) {
+    return (static_cast<std::size_t>(first) * 4) + static_cast<std::size_t>(second);
+}
+
+inline CliffordImage local_clifford_image(CliffordGate gate, Pauli first, Pauli second) {
+    static const auto table = [] {
+        constexpr std::array<Wire, 2> local_wires{0, 1};
+        std::array<std::array<CliffordImage, 16>, 10> images{};
+        for (std::size_t gate_index = 0; gate_index < images.size(); ++gate_index) {
+            const auto local_gate = static_cast<CliffordGate>(gate_index);
+            const auto width = is_one_wire_gate(local_gate) ? 1U : 2U;
+            const auto active_wires = std::span<const Wire>{local_wires}.first(width);
+            for (std::size_t entry = 0; entry < images[gate_index].size(); ++entry) {
+                PauliWord<1> local{width};
+                local.set(0, static_cast<Pauli>(entry / 4));
+                if (width == 2) {
+                    local.set(1, static_cast<Pauli>(entry % 4));
+                }
+                const auto mapped = local_clifford_reference(local, local_gate, active_wires);
+                images[gate_index][entry] = {
+                    mapped.word.at(0),
+                    width == 2 ? mapped.word.at(1) : Pauli::I,
+                    mapped.phase,
+                };
+            }
+        }
+        return images;
+    }();
+    return table[static_cast<std::size_t>(gate)][local_index(first, second)];
+}
+
 } // namespace detail
 
 template <std::size_t Limbs>
@@ -242,33 +312,15 @@ apply_clifford(const PauliWord<Limbs>& word, CliffordGate gate, std::span<const 
         throw std::invalid_argument("Two-wire Clifford gates require distinct wires");
     }
 
-    unsigned y_count = 0;
-    for (std::size_t limb = 0; limb < Limbs; ++limb) {
-        y_count += std::popcount(word.x_masks()[limb] & word.z_masks()[limb]);
+    const auto first = word.at(wires[0]);
+    const auto second = one_wire ? Pauli::I : word.at(wires[1]);
+    const auto image = detail::local_clifford_image(gate, first, second);
+    auto output = word;
+    output.set(wires[0], image.first);
+    if (!one_wire) {
+        output.set(wires[1], image.second);
     }
-    Product<PauliWord<Limbs>> result{
-        PauliWord<Limbs>{word.num_wires()},
-        static_cast<Phase>(y_count % 4U),
-    };
-    for (std::size_t limb = 0; limb < Limbs; ++limb) {
-        auto set_bits = word.x_masks()[limb];
-        while (set_bits != 0) {
-            const auto wire = static_cast<Wire>((limb * 64) + std::countr_zero(set_bits));
-            result = detail::compose_products(
-                result, detail::x_generator_image<Limbs>(word.num_wires(), gate, wires, wire));
-            set_bits &= set_bits - 1;
-        }
-    }
-    for (std::size_t limb = 0; limb < Limbs; ++limb) {
-        auto set_bits = word.z_masks()[limb];
-        while (set_bits != 0) {
-            const auto wire = static_cast<Wire>((limb * 64) + std::countr_zero(set_bits));
-            result = detail::compose_products(
-                result, detail::z_generator_image<Limbs>(word.num_wires(), gate, wires, wire));
-            set_bits &= set_bits - 1;
-        }
-    }
-    return result;
+    return {output, image.phase};
 }
 
 [[nodiscard]] inline CliffordGate inverse_clifford(CliffordGate gate) {

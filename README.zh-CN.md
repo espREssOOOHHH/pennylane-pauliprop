@@ -59,6 +59,8 @@ print(qml.grad(circuit)(angle))  # -0.389418342...
 
 非 JIT 的 JAX 可以对 Rewind 返回的估计 Jacobian 做框架内乘积，请保持 `device_vjp=False`。传播和梯度资源限制通过设备构造参数设置。
 
+设置 `storage="sorted"` 可选用有序向量前向后端，设置 `threads=4` 可并行计算独立测量。默认使用 Hash 和单线程。原生 VJP 逐项计算和归约测量梯度。
+
 可运行 [VQE 示例](examples/vqe.py) 查看如何使用 parameter-shift 优化电路。
 
 ## 软件栈与参考资料
