@@ -189,3 +189,143 @@ def test_narrow_gradient_dispatch_reduces_allocated_workspace():
         peaks.append(peak)
     assert peaks[:4] == sorted(set(peaks[:4]))
     assert peaks[3] == peaks[4]
+
+
+@pytest.mark.parametrize("width", [1, 64, 65, 128, 129, 256, 257, 512])
+@pytest.mark.parametrize("semantics", ["exact", "local_truncated", "approximate_rewind"])
+def test_dispatched_vjp_matches_generic_width_for_independent_observables(width, semantics):
+    edge, neighbor = width - 1, max(0, width - 2)
+    joint = qml.Z(edge) @ qml.Z(neighbor) if edge != neighbor else qml.Z(edge)
+    tape = qml.tape.QuantumScript(
+        [qml.BasisState([1], edge), qml.RY(0.4, edge), qml.RX(0.2, neighbor)],
+        [qml.expval(qml.X(edge)), qml.expval(0.2 * joint), qml.expval(joint)],
+        trainable_params=[1, 2],
+    )
+    options = {
+        "gradient_semantics": semantics,
+        "min_abs_coeff": 0.0 if semantics == "exact" else 0.3,
+    }
+    narrow = qml.device("pauliprop.cpu", wires=width, threads=2, **options)
+    generic = qml.device("pauliprop.cpu", wires=512, **options)
+    weights = (0.7, -0.4, 0.2)
+    expected_values, expected = generic.execute_and_compute_vjp(tape, weights)
+    actual_values, actual = narrow.execute_and_compute_vjp(tape, weights)
+    np.testing.assert_array_equal(actual_values, expected_values)
+    np.testing.assert_array_equal(actual, expected)
+    jacobian = np.asarray(generic.compute_derivatives(tape))
+    np.testing.assert_allclose(actual, weights @ jacobian, atol=1e-14)
+    if semantics != "exact":
+        # The scaled observable and its unscaled counterpart use different masks.
+        assert actual_values[1] == 0
+        assert actual_values[2] != 0
+
+
+@pytest.mark.parametrize("mode", ["forward", "vjp"])
+def test_concurrent_workspace_cap_and_same_device_recovery(mode):
+    width = 12
+    terms = []
+    for index in range(512):
+        word = {wire + 1: "Z" for wire in range(9) if index & (1 << wire)}
+        terms.append(qml.pauli.PauliWord({0: "X", **word}))
+    observable = qml.pauli.PauliSentence(dict.fromkeys(terms, 0.1)).operation()
+    tape = qml.tape.QuantumScript(
+        [qml.RY(0.4, 0)],
+        [qml.expval(0.7 * observable), qml.expval(qml.Z(0)), qml.expval(observable)],
+        trainable_params=[0],
+    )
+    small = tape.copy(measurements=[qml.expval(qml.Z(0))], trainable_params=[0])
+
+    def run(device, circuit):
+        if mode == "forward":
+            return device.execute(circuit)
+        return device.compute_vjp(circuit, (0.6, 0.8, 0.2)[: len(circuit.measurements)])
+
+    options = {
+        "wires": width,
+        "threads": 4,
+        "min_abs_coeff": 0.07,
+        "gradient_semantics": "local_truncated",
+    }
+    # The low cap fits a simple tape and is below even the large observable's
+    # decoded term buffer. The higher cap deliberately leaves scheduling headroom.
+    constrained = qml.device("pauliprop.cpu", **options, max_workspace_bytes=4096)
+    budget = 2**20
+    roomy = qml.device("pauliprop.cpu", **options, max_workspace_bytes=budget)
+    expected = run(qml.device("pauliprop.cpu", **(options | {"threads": 1})), tape)
+    with qml.Tracker(roomy) as tracker:
+        for _ in range(3):
+            np.testing.assert_array_equal(run(roomy, tape), expected)
+    assert len(tracker.history["peak_workspace_bytes"]) == 3
+    assert all(4096 < peak <= budget for peak in tracker.history["peak_workspace_bytes"])
+    for _ in range(3):
+        with pytest.raises(RuntimeError, match="max_workspace_bytes"):
+            run(constrained, tape)
+        np.testing.assert_array_equal(run(constrained, small), run(roomy, small))
+
+
+@pytest.mark.parametrize("mode", ["forward", "vjp"])
+def test_another_native_call_completes_during_a_native_call_with_gil_released(mode):
+    import sys
+    from threading import Event
+
+    from pennylane_pauliprop import _core
+
+    small = [("Z" + "I" * 12, 1.0)]
+    large = [
+        ("X" + "".join("Z" if number & (1 << bit) else "I" for bit in range(12)), 1.0)
+        for number in range(4096)
+    ]
+    gates = [("RY", [0], 0.4)] * 4
+
+    def native(terms):
+        if mode == "forward":
+            return _core.execute_native(13, [], gates, [terms], 0.0, None, None, None)
+        packet = _core.differentiate_native(
+            13,
+            [],
+            gates,
+            [terms],
+            [0, 1, 2, 3],
+            (0.0, None, None, None),
+            "exact",
+            1_000_000,
+            None,
+            [1.0],
+        )
+        return packet[:2]
+
+    expected_small = native(small)
+    expected_large = native(large)
+
+    def overlap_once(pool):
+        ready = Event()
+        start = Event()
+        finished = Event()
+
+        def peer():
+            ready.set()
+            assert start.wait(timeout=10)
+            result = native(small)
+            finished.set()
+            return result
+
+        other = pool.submit(peer)
+        assert ready.wait(timeout=10)
+        original_interval = sys.getswitchinterval()
+        try:
+            # Suppress ordinary Python time slicing across the call. The peer
+            # can complete its native call in this window if the binding releases GIL.
+            sys.setswitchinterval(100.0)
+            start.set()
+            result = native(large)
+            overlapped = finished.is_set()
+        finally:
+            sys.setswitchinterval(original_interval)
+        peer_result = other.result(timeout=10)
+        assert native(small) == expected_small
+        assert result == expected_large
+        assert peer_result == expected_small
+        return overlapped
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert any(overlap_once(pool) for _ in range(3))

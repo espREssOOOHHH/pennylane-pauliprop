@@ -51,7 +51,7 @@ cmake --build --preset core-test-sanitized
 ctest --preset core-test-sanitized
 ```
 
-核心改动执行普通核心测试；位操作、内存、并发和资源生命周期改动再执行 ASan/UBSan。优化性能用 Release 配置，不以 Debug 数据作性能结论。静态分析或编译成功不等于测试通过；本地通过不等于远端 CI 或其他平台已验证。
+核心改动执行普通核心测试；位操作、内存、并发和资源生命周期改动再执行 ASan/UBSan。并发改动在支持的编译器和平台上运行 `./scripts/check-core.sh core-test-tsan`。优化性能用 Release 配置，不以 Debug 数据作性能结论。静态分析或编译成功不等于测试通过；本地通过不等于远端 CI 或其他平台已验证。
 
 ## 文档与验收
 

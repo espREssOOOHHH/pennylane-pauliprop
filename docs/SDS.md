@@ -446,7 +446,7 @@ nanobind 在转换输入后释放 GIL，纯 C++ 计算期间以拥有输入或�
 
 `threads` 控制一次执行的并行层级。没有活动 tracker 的多 tape 调度以 tape 分配线程。单 tape 以内优先按测量并发，单测量的大型独立前向可按连续候选块生成。不同层级不嵌套启用。候选块按输入顺序归并，梯度 VJP 使用最多 `threads` 行的窗口并按测量顺序加权累加。输出及异常按输入顺序处理。带 tracker 的多 tape 调用按 tape 依次记录，保留已完成 tape 的记录。相同后端、字宽和线程配置的数值顺序固定，跨后端的浮点诊断按容差比较。
 
-`max_workspace_bytes` 的作用域为每个 native tape。并发测量和块级候选共享该 tape 的计量对象。多个 tape 各有独立预算。计量覆盖 native scratch 的实时申请字节，包含已分配容量和分配器收到的请求大小。已序列化的不可变输入、拥有型 API 输出、系统线程栈与运行库内部开销独立于这项限制。Tracker 的 `peak_workspace_bytes` 记录每次 native tape 的实测工作区峰值，分开于进程 RSS。
+`max_workspace_bytes` 的作用域为每个 native tape。并发测量和块级候选共享该 tape 的计量对象。多个 tape 各有独立预算。计量覆盖 native scratch 的实时申请字节，包含已分配容量和分配器收到的请求大小。已序列化的不可变输入、拥有型 API 输出、系统线程栈与运行库内部开销独立于这项限制。Tracker 的 `peak_workspace_bytes` 记录每次 native tape 的实测工作区峰值，分开于进程 RSS。并行分配的实际重叠会改变峰值和临界预算下的通过结果。需要稳定的并发执行时保留预算余量，单次观测的并行峰值不能作为后续调用的通过保证。
 
 错误分类：`InvalidCircuit`, `UnsupportedOperation`, `UnsupportedMeasurement`, `UnsupportedGradient`, `ResourceLimitExceeded`, `NumericalError`。在 bindings 映射为明确 Python 异常；公开消息含 gate/tape index 或资源统计，但不包含无关用户数据。禁止 fast-math 默认开启；ASan/UBSan/TSan（支持时）覆盖相位、宽位移、排序归并、并发和生命周期。
 

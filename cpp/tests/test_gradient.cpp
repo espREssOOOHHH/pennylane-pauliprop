@@ -5,7 +5,11 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory_resource>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -129,4 +133,78 @@ TEST_CASE("Rewind records independent operator and dual support on undo", "[T26]
     CHECK((trace[1].discarded_l1 == Catch::Approx(std::sin(angle) * std::cos(angle))));
     CHECK((trace[1].component == 0.0));
     CHECK((result.expectation == Catch::Approx(std::sin(angle))));
+}
+
+namespace {
+
+template <typename Word>
+auto boundary_derivatives(std::uint32_t width, GradientSemantics semantics, bool jvp) {
+    const Wire edge = width - 1;
+    const Wire neighbor = edge == 0 ? 0 : edge - 1;
+    Word first{width};
+    first.set(edge, Pauli::Y);
+    Word second{width};
+    second.set(neighbor, Pauli::X);
+    Word x_edge{width};
+    x_edge.set(edge, Pauli::X);
+    Word joint_z{width};
+    joint_z.set(neighbor, Pauli::Z);
+    joint_z.set(edge, Pauli::Z);
+    const BasicCircuit<Word> circuit{
+        width,
+        BasisState::from_one_wires(width, std::array{edge}),
+        {BasicPauliRotation<Word>{first, 0.4}, BasicPauliRotation<Word>{second, 0.2}},
+    };
+    const std::array observable{Term{x_edge, 0.4}, Term{joint_z, 1.0}};
+    const std::array<std::size_t, 2> slots{0, 1};
+    const std::array direction{0.7, -0.4};
+    PropagationOptions options;
+    options.min_abs_coeff = semantics == GradientSemantics::Exact ? 0.0 : 0.3;
+    const GradientOptions gradient{semantics};
+    auto* memory = std::pmr::get_default_resource();
+    const auto terms = std::span<const Term<Word>>{observable};
+    return gradient_detail::own_gradient(
+        jvp ? gradient_detail::jvp_in_workspace(circuit, terms, slots, direction, options, gradient,
+                                                memory)
+            : gradient_detail::differentiate_in_workspace(circuit, terms, slots, options, gradient,
+                                                          memory));
+}
+
+template <std::size_t Limbs>
+void compare_boundary_derivatives(std::uint32_t width, GradientSemantics semantics) {
+    CAPTURE(width, semantics);
+    const auto generic = boundary_derivatives<PropagationWord>(width, semantics, false);
+    const auto narrow = boundary_derivatives<PauliWord<Limbs>>(width, semantics, false);
+    CHECK((narrow.expectation == generic.expectation));
+    CHECK((narrow.gradient == generic.gradient));
+    if (semantics != GradientSemantics::ApproximateRewind) {
+        const auto expected = boundary_derivatives<PropagationWord>(width, semantics, true);
+        const auto jvp = boundary_derivatives<PauliWord<Limbs>>(width, semantics, true);
+        CHECK((jvp.expectation == expected.expectation));
+        CHECK((jvp.gradient == expected.gradient));
+        const auto projected = (0.7 * narrow.gradient[0]) - (0.4 * narrow.gradient[1]);
+        CHECK((jvp.gradient[0] == Catch::Approx(projected).margin(1e-14)));
+    }
+}
+
+template <std::size_t Limbs> void check_boundary_derivatives(std::array<std::uint32_t, 2> widths) {
+    constexpr std::array semantics_list{
+        GradientSemantics::Exact,
+        GradientSemantics::LocalTruncated,
+        GradientSemantics::ApproximateRewind,
+    };
+    for (const auto width : widths) {
+        for (const auto semantics : semantics_list) {
+            compare_boundary_derivatives<Limbs>(width, semantics);
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("Narrow-word gradients match the generic path at every limb boundary", "[T32]") {
+    check_boundary_derivatives<1>({1, 64});
+    check_boundary_derivatives<2>({65, 128});
+    check_boundary_derivatives<4>({129, 256});
+    check_boundary_derivatives<8>({257, 512});
 }

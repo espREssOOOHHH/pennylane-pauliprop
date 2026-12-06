@@ -1,18 +1,22 @@
 #include <pauliprop/propagation/propagator.hpp>
 
 #include <catch2/catch_approx.hpp>
+#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <limits>
+#include <memory_resource>
 #include <numbers>
 #include <optional>
 #include <random>
 #include <span>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 // Parenthesized REQUIRE expressions avoid LLVM 18 false positives from
@@ -866,35 +870,100 @@ TEST_CASE("Multiple seeds compare propagation backends and dense expectations", 
     }
 }
 
-TEST_CASE("Parallel candidate chunks preserve sorted reduction across chunk boundaries", "[T32]") {
-    const Circuit circuit{
-        12,
-        BasisState::zero(12),
-        {PauliRotationOperation{PropagationWord::from_string("YIIIIIIIIIII"), 0.4}},
-    };
+namespace {
+
+Observable candidate_observable(Scalar angle) {
     Observable observable;
-    for (unsigned index = 0; index < 4096U; ++index) {
-        PropagationWord word{12};
-        word.set(0, (index % 2U == 0) ? Pauli::X : Pauli::Z);
-        for (Wire wire = 1; wire < circuit.num_wires; ++wire) {
+    constexpr Wire wires = 13;
+    for (unsigned index = 0; index < 8192U; ++index) {
+        PropagationWord word{wires};
+        const bool is_x = index % 2U == 0;
+        word.set(0, is_x ? Pauli::X : Pauli::Z);
+        for (Wire wire = 1; wire < wires; ++wire) {
             if ((index & (1U << wire)) != 0U) {
                 word.set(wire, Pauli::Z);
             }
         }
-        observable.push_back({word, (index % 3U == 0) ? 0.25 : -0.125});
+        // X/Z partners sort into separate ranges. The Y rotation cancels
+        // their X output, while the small pairs exercise truncation.
+        const auto scale = ((index / 2U) % 3U == 0) ? 0.02 : 1.0;
+        observable.push_back({word, scale * (is_x ? std::sin(angle) : std::cos(angle))});
     }
+    return observable;
+}
+
+auto propagation_statistics(const PropagationStats& stats) {
+    return std::tie(stats.discarded_l1, stats.discarded_l2_squared, stats.peak_terms,
+                    stats.generated_terms, stats.merged_terms, stats.discarded_terms);
+}
+
+void require_same_sequence(const Observable& actual, const Observable& expected) {
+    REQUIRE((actual.size() == expected.size()));
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        REQUIRE((actual[index].word == expected[index].word));
+        REQUIRE((actual[index].coeff == expected[index].coeff));
+    }
+}
+
+template <typename Sum>
+void require_candidate_result(const Circuit& circuit, const Observable& observable,
+                              const PropagationOptions& options, const PropagationResult& serial,
+                              std::size_t threads) {
+    constexpr std::size_t budget = std::size_t{16} * 1024 * 1024;
+    WorkspaceResource workspace{budget};
+    const auto [sum, stats] = propagation_detail::propagate_sum<Sum, PropagationWord>(
+        circuit, observable, options, &workspace, threads);
+    const auto terms = sum.snapshot_terms();
+    require_same_sequence(terms, serial.terms);
+    CHECK((propagation_detail::overlap<PropagationWord>(terms, circuit.initial_state) ==
+           serial.expectation));
+    CHECK((propagation_statistics(stats) == propagation_statistics(serial.stats)));
+    CHECK((workspace.peak_bytes() <= budget));
+}
+
+} // namespace
+
+TEMPLATE_TEST_CASE("Candidate workers preserve terms and all propagation statistics", "[T32]",
+                   HashPauliSum<PropagationWord>, SortedPauliSum<PropagationWord>) {
+    constexpr Scalar angle = 0.4;
+    const auto generator = PropagationWord::from_string("YIIIIIIIIIIII");
+    const Circuit circuit{13, BasisState::zero(13), {PauliRotationOperation{generator, angle}}};
+    const auto observable = candidate_observable(angle);
     PropagationOptions options;
     options.min_abs_coeff = 0.07;
-    for (const std::size_t threads : {2, 4, 8}) {
-        WorkspaceResource workspace;
-        using Backend = SortedPauliSum<PropagationWord>;
-        const auto serial =
-            propagate_expectation<Backend, PropagationWord>(circuit, observable, options);
-        const auto parallel =
-            propagation_detail::expectation_in_workspace<Backend, PropagationWord>(
-                circuit, observable, options, &workspace, threads);
-        CHECK((parallel.expectation == serial.expectation));
-        CHECK((std::pair{parallel.stats.generated_terms, parallel.stats.discarded_l1} ==
-               std::pair{serial.stats.generated_terms, serial.stats.discarded_l1}));
+    options.max_weight = 7;
+    options.max_terms = 20'000;
+    const auto serial = propagate<TestType>(circuit, observable, options);
+    REQUIRE((serial.stats.merged_terms > 8192));
+    REQUIRE((serial.stats.discarded_terms > 0));
+    // In particular, the tracked PMR Sorted sort and untracked std::stable_sort agree.
+    for (const std::size_t threads : {1, 2, 4, 8}) {
+        for (int repeat = 0; repeat < 2; ++repeat) {
+            CAPTURE(threads, repeat);
+            require_candidate_result<TestType>(circuit, observable, options, serial, threads);
+        }
     }
+}
+
+TEST_CASE("Candidate chunk allocations obey the shared budget and release on error", "[T33]") {
+    constexpr Scalar angle = 0.4;
+    const Operation gate =
+        PauliRotationOperation{PropagationWord::from_string("YIIIIIIIIIIII"), angle};
+    const auto observable = candidate_observable(angle);
+    const auto trig = propagation_detail::prepare_trig(gate);
+    constexpr std::size_t budget = 4096;
+    WorkspaceResource workspace{budget};
+    const auto run = [&](std::span<const Term<PropagationWord>> terms) {
+        propagation_detail::generate_candidates<PropagationWord>(
+            gate, terms, trig, [](const auto&) {}, &workspace, false, 4);
+    };
+    REQUIRE_THROWS_AS(run(observable), ResourceLimitError);
+    REQUIRE((workspace.peak_bytes() > 0));
+    REQUIRE((workspace.peak_bytes() <= budget));
+
+    // Reserving the entire budget on the same resource proves nothing leaked
+    // from the partial worker allocations after the exception.
+    std::pmr::vector<std::byte> retry{&workspace};
+    retry.resize(budget);
+    CHECK((workspace.peak_bytes() == budget));
 }
