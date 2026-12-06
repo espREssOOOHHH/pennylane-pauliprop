@@ -9,6 +9,32 @@
 #include <vector>
 
 namespace pauliprop {
+namespace runtime_detail {
+
+// Some supported libc++ builds lack jthread. Keep the join guarantee even if
+// spawning a later worker fails.
+class WorkerThreads {
+  public:
+    explicit WorkerThreads(std::size_t count) { threads_.reserve(count); }
+
+    WorkerThreads(const WorkerThreads&) = delete;
+    WorkerThreads& operator=(const WorkerThreads&) = delete;
+
+    ~WorkerThreads() {
+        for (auto& worker : threads_) {
+            worker.join();
+        }
+    }
+
+    template <typename Work> void launch(const Work& work, std::size_t index) {
+        threads_.emplace_back(work, index);
+    }
+
+  private:
+    std::vector<std::thread> threads_;
+};
+
+} // namespace runtime_detail
 
 // Work must mutate only state owned by its index. Failures are rethrown in
 // input order after all started workers finish.
@@ -45,10 +71,9 @@ void for_ordered_workers(std::size_t count, std::size_t threads, const Work& wor
         }
     };
     {
-        std::vector<std::jthread> background;
-        background.reserve(workers - 1);
+        runtime_detail::WorkerThreads background{workers - 1};
         for (std::size_t worker = 1; worker < workers; ++worker) {
-            background.emplace_back(work_range, worker);
+            background.launch(work_range, worker);
         }
         work_range(0);
     }

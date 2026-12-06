@@ -134,3 +134,5 @@ Apple Clang 21.0.0，16-wire H 门，前后版本各五次 Release 采样中位�
 | Sorted | 6.949 → 0.210 | 27.656 → 0.377 | 108.936 → 0.920 | 431.491 → 1.810 |
 
 PennyLane 的 65-wire 混合电路、16 个测量，1/2/4/8 线程 Jacobian 中位数分别为 53.67/37.90/31.78/26.07 ms。16-wire Clifford 纯前向 Hash 案例的单线程耗时最低。原始数据位于构建目录 `build/m5`，重跑方法见 [benchmark README](benchmarks/README.md)。当前样本用于本机基线，跨平台和跨模拟器性能仍待测量。
+
+首轮 [CI 47609021282](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47609021282) 的 macOS 15 runner 使用 LLVM 18，其 libc++ 缺少 `std::jthread`。兼容修复使用拥有型作用域对象回收 `std::thread`，保留线程启动失败和模拟异常时的回收保证。
