@@ -171,6 +171,17 @@ auto boundary_derivatives(std::uint32_t width, GradientSemantics semantics, bool
 }
 
 template <std::size_t Limbs>
+void compare_boundary_jvp(std::uint32_t width, GradientSemantics semantics,
+                          const GradientResult& jacobian) {
+    const auto expected = boundary_derivatives<PropagationWord>(width, semantics, true);
+    const auto jvp = boundary_derivatives<PauliWord<Limbs>>(width, semantics, true);
+    CHECK((jvp.expectation == expected.expectation));
+    CHECK((jvp.gradient == expected.gradient));
+    const auto projected = (0.7 * jacobian.gradient[0]) - (0.4 * jacobian.gradient[1]);
+    CHECK((jvp.gradient[0] == Catch::Approx(projected).margin(1e-14)));
+}
+
+template <std::size_t Limbs>
 void compare_boundary_derivatives(std::uint32_t width, GradientSemantics semantics) {
     CAPTURE(width, semantics);
     const auto generic = boundary_derivatives<PropagationWord>(width, semantics, false);
@@ -178,12 +189,7 @@ void compare_boundary_derivatives(std::uint32_t width, GradientSemantics semanti
     CHECK((narrow.expectation == generic.expectation));
     CHECK((narrow.gradient == generic.gradient));
     if (semantics != GradientSemantics::ApproximateRewind) {
-        const auto expected = boundary_derivatives<PropagationWord>(width, semantics, true);
-        const auto jvp = boundary_derivatives<PauliWord<Limbs>>(width, semantics, true);
-        CHECK((jvp.expectation == expected.expectation));
-        CHECK((jvp.gradient == expected.gradient));
-        const auto projected = (0.7 * narrow.gradient[0]) - (0.4 * narrow.gradient[1]);
-        CHECK((jvp.gradient[0] == Catch::Approx(projected).margin(1e-14)));
+        compare_boundary_jvp<Limbs>(width, semantics, narrow);
     }
 }
 

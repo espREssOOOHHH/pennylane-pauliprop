@@ -165,3 +165,5 @@ PennyLane 的 65-wire 混合电路、16 个测量，1/2/4/8 线程 Jacobian 中�
 8-wire Local Jacobian 与 Rewind VJP 相对无截断 Exact 的 L2 误差分别约为 0.2156、0.1616，方向余弦约为 0.9765、0.9870。结果为单机固定 workload，适用的对照边界和重跑方法见 [benchmark README](benchmarks/README.md)。本地产物位于 `build/m5/review`，可交付的证据 ZIP 含 runtime JSON/CSV、C++/Julia 原始采样、误差–时间–内存对照、工具版本和 M4 至本轮的准确源码差异。
 
 验收环境为 macOS 27.2.1 / Apple M4 arm64、Homebrew LLVM 23.1.6、CPython 3.13.18、PennyLane 0.45.1。`./scripts/check.sh` 通过 54 项 CTest、371 项默认 pytest（9 项可选接口用例跳过）、Ruff、clang-format、clang-tidy、fixture 检查、VQE 和 Release benchmark 冒烟。隔离 Release wheel 通过全部 380 项 pytest，含 Torch 2.15.0 和 JAX/JAXlib 0.7.1。Apple Clang 21.0.0 下运行 `CXX=/usr/bin/clang++ ./scripts/check-core.sh core-test-sanitized core-test-tsan`，ASan/UBSan 和 TSan 各通过 54 项核心测试。远端验收以本轮提交的 CI 为准。
+
+[CI 47629555789](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47629555789) 的 macOS Quality 与 Linux ASan/UBSan 通过。Ubuntu LLVM 18 将 Catch2 宏展开计入字长回归函数的复杂度。本轮将 Jacobian 与 JVP 的断言拆为两个函数，并保留断言和输入覆盖。
