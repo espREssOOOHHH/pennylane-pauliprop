@@ -5,8 +5,8 @@
 | 文档属性 | 值 |
 |---|---|
 | 文档编号 | PP-SDS-001 |
-| 版本 | 0.1.3-draft |
-| 日期 | 2026-12-05 |
+| 版本 | 0.1.4-draft |
+| 日期 | 2026-12-06 |
 | 软件版本 | 0.0.2 |
 | 状态 | M4 原生一阶微分 |
 | 项目暂定名 | `pennylane-pauliprop` |
@@ -343,7 +343,7 @@ def circuit(theta):
 
 无损模式下 `diff_method="best"` 默认使用原生设备梯度。截断下使用 `diff_method="device"` 时，必须显式设置 `gradient_semantics="local_truncated"` 或 `"approximate_rewind"`。纯前向可设置 `diff_method=None`；有损有限差分须设置 `allow_approximate_finite_diff=True`。
 
-`gradient_engine` 接受 `"auto"`、`"cached_reverse"`、`"rewind"`，引擎和语义不兼容时构造失败。JVP 固定走 Forward AD。 `max_gradient_terms` 默认 1,000,000，限制 Cached Reverse 保存的 primal/结构词条和当前结构 support、Forward AD 的 tangent 候选词条、Rewind 各步结构 support。它是词条计数，不是总内存或 RSS 限制；`max_workspace_bytes` 仍由设备显式拒绝。 `max_weight`、`max_terms`、`max_input_contributions` 继续转发至传播核心。
+`gradient_engine` 接受 `"auto"`、`"cached_reverse"`、`"rewind"`，引擎和语义不兼容时构造失败。JVP 固定走 Forward AD。 `max_gradient_terms` 默认 1,000,000，限制 Cached Reverse 保存的 primal/结构词条和当前结构 support、Forward AD 每步归并容器的不同 tangent 键（包括尚未清理的相消零键），以及 Rewind 每步结构 support。传入零 cotangent 时，VJP 仍按同样的每测量预算执行。设备资源由构造参数设置，非空 `ExecutionConfig.device_options` 将被拒绝。它是词条计数，不是总内存或 RSS 限制；`max_workspace_bytes` 仍由设备显式拒绝。 `max_weight`、`max_terms`、`max_input_contributions` 继续转发至传播核心。
 
 设备接受固定 wires 或从 tape 推导动态 wires，统一映射为内部连续索引，并在传播前检查原始 tape 所有 wires；拒绝超过 512 wires。只接受开头单个 BasisState、解析 expectation 和已支持的 Pauli observable。原始可微 tape 上的训练 observable 系数在梯度展开前拒绝；固定实系数允许。未知操作/测量、有限 shots、噪声与中途测量显式拒绝。
 
@@ -382,9 +382,9 @@ class PauliPropagationDevice(Device):
 | ApproximateRewind | 显式选择该语义，支持原生 Jacobian 与 VJP；查询 JVP 返回 False |
 | 有损有限差分 | 显式 `finite-diff` 且设置 `allow_approximate_finite_diff=True` |
 
-有损传播拒绝 `best` 和 parameter-shift。近似梯度沿 M3 确立的有序序列化门日程执行；保留可训练零角度 rotation。联合执行在 tracker 中记录每个测量的 `near_truncation_boundary`；Rewind 另记录逆向重建的 `rewind_stats`（计数和截断范数）。
+有损传播拒绝 `best` 和 parameter-shift。 JAX 显式请求 `device_vjp=True` 时，PennyLane 的设备乘积路径也需要原生 JVP，因此 Rewind 会拒绝此组合。`device_vjp=False` 时，JAX 可对返回的估计 Jacobian 做框架内乘积。Autograd 和 Torch 的反向路径可继续使用 Rewind 原生 VJP。近似梯度沿 M3 确立的有序序列化门日程执行；保留可训练零角度 rotation。导数接口在 tracker 中记录每个测量的前向 `near_truncation_boundary`。`rewind_stats` 描述逆向重建算符的传播和截断。联合执行还记录前向 `pauli_stats`、`executions` 和 `native_propagations`。单独求导内部执行的 primal sweep 计入导数调用，执行计数仅记录对外执行。批次异常保留已完成 tape 的 tracker 记录，调用不返回部分结果。
 
-原生路径在广播展开前对可微复合门做受限分解，并交由 PennyLane 计算经典链式关系。显式 parameter-shift 下广播参数梯度仍受 PennyLane 0.45.1 的 transform 限制。手动使用低层 Device 导数时，参数坐标为预处理后的 tape slots。训练态制备和 observable 系数、二阶梯度及噪声显式拒绝。
+原生路径在广播展开前保留参数类型并完成受限分解，在数值序列化时校验旋转及 GlobalPhase 的有限标量参数，并交由 PennyLane 计算经典链式关系。显式 parameter-shift 下广播参数梯度仍受 PennyLane 0.45.1 的 transform 限制。手动使用低层 Device 导数时，参数坐标为预处理后的 tape slots。训练态制备和 observable 系数、二阶梯度及噪声显式拒绝。
 
 ### 8.3 Preprocessing pipeline
 

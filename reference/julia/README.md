@@ -124,3 +124,19 @@ alongside untruncated parameter-shift gradients. It covers special angles,
 cancellation, coefficient and weight cutoffs, a nonzero basis state, and
 truncated circuits at depths 2, 6, 16, and 32. The Python tests check the
 exporter hash, the native estimate, and the independent exact gradient.
+
+The Rewind fixture records the locked package tree and hashes of the exporter,
+Project, and Manifest. It includes upstream native results, SDS-normalized
+forward and undo traces, and normalized local derivatives from parameter
+shifts with masks held fixed. The native and SDS-normalized Clifford shortcut
+have separate expected values.
+
+For a reproducibility check without changing the checked-in fixture:
+
+```sh
+replay=$(mktemp)
+JULIA_NUM_THREADS=1 julia --startup-file=no --project=reference/julia \
+  reference/julia/export_gradients.jl "$replay"
+cmp "$replay" tests/fixtures/julia/rewind_v0.9.2.json
+rm "$replay"
+```

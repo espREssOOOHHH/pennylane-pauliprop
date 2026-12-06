@@ -217,9 +217,25 @@ inline Operation inverse_operation(const Operation& gate) {
     return clifford;
 }
 
+// A test observer can inspect either sweep without retaining snapshots in production.
+struct RewindTraceView {
+    std::size_t gate_index;
+    const std::vector<Term<Word>>& input;
+    const Coefficients& retained;
+    const Support& support;
+    const PropagationStats& stats;
+    const Coefficients* dual = nullptr; // Present for inverse steps.
+    const Scalar* component = nullptr;
+};
+
+struct IgnoreRewindTrace {
+    void operator()([[maybe_unused]] const RewindTraceView& step) const noexcept {}
+};
+
+template <typename Observe = IgnoreRewindTrace>
 inline GradientResult rewind(const Circuit& circuit, std::span<const Term<Word>> observable,
                              std::span<const std::size_t> slots, const PropagationOptions& options,
-                             std::size_t budget) {
+                             std::size_t budget, Observe observe = {}) {
     using namespace propagation_detail;
     auto primal = canonical_observable<Coefficients>(circuit, observable, options);
     GradientResult result{0.0, std::vector<Scalar>(slots.size()), {}, false};
@@ -230,15 +246,17 @@ inline GradientResult rewind(const Circuit& circuit, std::span<const Term<Word>>
     for (const auto& term : terms) {
         support.insert(term.word);
     }
-    for (auto gate = circuit.gates.rbegin(); gate != circuit.gates.rend(); ++gate) {
-        if (is_noop(*gate)) {
+    for (std::size_t index = circuit.gates.size(); index > 0; --index) {
+        const auto& gate = circuit.gates[index - 1];
+        if (is_noop(gate)) {
             continue;
         }
-        const auto trig = prepare_trig(*gate);
-        primal = apply_and_merge<Coefficients>(*gate, terms, trig, options, result.stats);
-        support = next_support(support, *gate, trig, primal, options, budget,
+        const auto trig = prepare_trig(gate);
+        primal = apply_and_merge<Coefficients>(gate, terms, trig, options, result.stats);
+        support = next_support(support, gate, trig, primal, options, budget,
                                result.near_truncation_boundary);
         truncate(primal, options, result.stats);
+        observe(RewindTraceView{index - 1, terms, primal, support, result.stats});
         terms = primal.snapshot_terms();
     }
     result.expectation = overlap(terms, circuit.initial_state);
@@ -256,6 +274,7 @@ inline GradientResult rewind(const Circuit& circuit, std::span<const Term<Word>>
     bool undo_boundary = false;
     for (std::size_t index = 0; index < circuit.gates.size(); ++index) {
         const auto& gate = circuit.gates[index];
+        const Scalar* recorded_component = nullptr;
         if (slot != slots.end() && *slot == index) {
             auto& component = result.gradient[static_cast<std::size_t>(slot - slots.begin())];
             for (const auto& term : terms) {
@@ -266,6 +285,7 @@ inline GradientResult rewind(const Circuit& circuit, std::span<const Term<Word>>
                             detail::checked_sum(component, partner.coeff * dual.find(partner.word));
                     });
             }
+            recorded_component = &component;
             ++slot;
         }
         if (is_noop(gate)) {
@@ -276,7 +296,6 @@ inline GradientResult rewind(const Circuit& circuit, std::span<const Term<Word>>
         primal = apply_and_merge<Coefficients>(inverse, terms, trig, options, undo_stats);
         support = next_support(support, inverse, trig, primal, options, budget, undo_boundary);
         truncate(primal, options, undo_stats);
-        terms = primal.snapshot_terms();
 
         Coefficients previous_dual;
         for (const auto& term : dual.snapshot_terms()) {
@@ -288,6 +307,9 @@ inline GradientResult rewind(const Circuit& circuit, std::span<const Term<Word>>
         }
         previous_dual.canonicalize();
         dual = std::move(previous_dual);
+        observe(
+            RewindTraceView{index, terms, primal, support, undo_stats, &dual, recorded_component});
+        terms = primal.snapshot_terms();
     }
     return result;
 }

@@ -5,7 +5,9 @@
 
 #include <array>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
+#include <vector>
 
 using namespace pauliprop;
 
@@ -82,4 +84,49 @@ TEST_CASE("Cache budget counts support that is invisible to forward term limits"
     CHECK_THROWS_AS(differentiate(circuit, observable, slots, propagation, tiny),
                     ResourceLimitError);
     CHECK((differentiate(circuit, observable, slots, propagation).gradient[0] == -1.0));
+}
+
+// Catch2 expands each trace assertion into several branches.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("Rewind records independent operator and dual support on undo", "[T26][T27]") {
+    constexpr Scalar angle = 1.2;
+    const auto generator = PropagationWord::from_string("Y");
+    const auto x_word = PropagationWord::from_string("X");
+    const auto z_word = PropagationWord::from_string("Z");
+    const Circuit circuit{
+        1,
+        BasisState::zero(1),
+        {PauliRotationOperation{generator, angle}},
+    };
+    const std::array observable{Term{x_word, 1.0}};
+    const std::array<std::size_t, 1> slots{0};
+    PropagationOptions propagation;
+    propagation.min_abs_coeff = 0.5;
+    struct Step {
+        gradient_detail::Support support;
+        std::vector<Term<PropagationWord>> dual;
+        Scalar discarded_l1;
+        std::optional<Scalar> component;
+    };
+    std::vector<Step> trace;
+    const auto result =
+        gradient_detail::rewind(circuit, observable, slots, propagation, 8, [&](const auto& step) {
+            trace.push_back({
+                step.support,
+                step.dual == nullptr ? std::vector<Term<PropagationWord>>{}
+                                     : step.dual->snapshot_terms(),
+                step.stats.discarded_l1,
+                step.component == nullptr ? std::nullopt : std::optional<Scalar>(*step.component),
+            });
+        });
+    REQUIRE((trace.size() == 2));
+    CHECK((trace[0].support == gradient_detail::Support{z_word}));
+    CHECK((trace[0].discarded_l1 == Catch::Approx(std::cos(angle))));
+    CHECK((trace[1].support == gradient_detail::Support{x_word}));
+    REQUIRE((trace[1].dual.size() == 1));
+    CHECK((trace[1].dual.front().word == x_word));
+    CHECK((trace[1].dual.front().coeff == Catch::Approx(std::sin(angle))));
+    CHECK((trace[1].discarded_l1 == Catch::Approx(std::sin(angle) * std::cos(angle))));
+    CHECK((trace[1].component == 0.0));
+    CHECK((result.expectation == Catch::Approx(std::sin(angle))));
 }

@@ -6,6 +6,7 @@ from dataclasses import replace
 import numpy as np
 import pennylane as qml
 from pennylane.devices import Device, ExecutionConfig
+from pennylane.math import Interface
 from pennylane.transforms.core import CompilePipeline
 
 from . import _core
@@ -138,12 +139,20 @@ class PauliPropagationDevice(Device):
     def _validate_config(self, config):
         if config is None:
             return
+        if config.device_options:
+            raise ValueError("device_options are unsupported; configure limits on the device")
         if config.derivative_order != 1:
             raise ValueError("Only first-order derivatives are supported")
         method = config.gradient_method
         if method is not None and config.mcm_config.mcm_method not in (None, "deferred"):
             raise ValueError("Mid-circuit measurement methods are unsupported")
         if method == "device" or (method == "best" and not self._lossy):
+            if (
+                self.gradient_semantics == "approximate_rewind"
+                and config.use_device_jacobian_product
+                and config.interface in (Interface.JAX, Interface.JAX_JIT)
+            ):
+                raise ValueError("Approximate Rewind does not support native JVP required by JAX")
             if config.use_device_gradient is False:
                 raise ValueError("Native device differentiation requires use_device_gradient")
             if config.gradient_keyword_arguments:
@@ -273,9 +282,6 @@ class PauliPropagationDevice(Device):
         return program
 
     def _expand_operation(self, operation, depth=0):
-        if operation.name == "GlobalPhase":
-            if not math.isfinite(float(operation.parameters[0])):
-                raise ValueError("GlobalPhase parameter must be finite")
         if operation.name in _NATIVE_GATES:
             return [operation]
         if operation.name.startswith("Adjoint(") and depth < 8:
@@ -303,7 +309,7 @@ class PauliPropagationDevice(Device):
                     ]
                 return [getattr(qml, base.name)(-base.parameters[0], wires=base.wires)]
             if base.name == "GlobalPhase":
-                return self._expand_operation(qml.GlobalPhase(-base.parameters[0]), depth + 1)
+                return [qml.GlobalPhase(-base.parameters[0])]
             if base.name in _DECOMPOSE:
                 expanded = []
                 for part in reversed(base.decomposition()):
@@ -353,6 +359,10 @@ class PauliPropagationDevice(Device):
                     angle = float(part.parameters[0])
                     if not math.isfinite(angle):
                         raise ValueError("Rotation angle must be finite")
+                # The lowered phase retains its trainable slot, but the native no-op
+                # only needs that slot and the established zero payload.
+                if name == "GlobalPhase" and not math.isfinite(float(part.parameters[0])):
+                    raise ValueError("GlobalPhase parameter must be finite")
                 if part.name == "PauliRot":
                     name = f"PauliRot:{part.hyperparameters['pauli_word']}"
                 gates.append((name, mapped, angle))

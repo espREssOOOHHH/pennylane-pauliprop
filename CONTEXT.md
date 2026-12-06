@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-05（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前工作分支为 `feature/20261202-dev-guidelines`，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
+更新：2026-12-06（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前工作分支为 `feature/20261202-dev-guidelines`，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
 
 ## 阶段与待验收
 
@@ -100,3 +100,16 @@ Julia 1.12.7 / PauliPropagation.jl v0.9.2 双次导出字节一致，生成数�
 | 独立环境运行 `python -m pytest -q` | 245/245 通过，含 Torch 2.15.0 和 [PennyLane 0.45.1 指定的 JAX/JAXlib 0.7.1](https://docs.pennylane.ai/en/stable/introduction/interfaces/jax.html) |
 
 上一轮 [CI 47516484524](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47516484524) 的 macOS quality 与 Linux ASan/UBSan 通过。Linux quality 的 LLVM 18 将 Catch2 展开的等式断言误报为链式比较。本轮沿用已有测试的括号写法消除误报，原有断言表达式与覆盖范围保持一致。
+
+## M4 第二轮验收（2026-12-06）
+
+以审查快照 `61610ba` 加本节关联的整改工作区为本地验证对象；上次 [CI 47531528940](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47531528940) 的 Linux/macOS quality 与 Linux ASan/UBSan 三项通过。
+
+| 评论 / 验收 | 整改与验证入口 |
+|---|---|
+| 72–74 / T29–T31 | 参数保留的门分解，序列化时校验角度。真实 PennyLane 批次与低层形状、复合门与伴随、广播和共享参数回归见 `tests/test_device_gradients.py`。JAX 的 Rewind 设备乘积路径在配置时拒绝，保留完整估计 Jacobian 路径和 Autograd/Torch 原生 VJP |
+| 75、78 / T26–T28 | 锁定 Julia 的 18 组 fixture，记录 upstream native 与 SDS-normalized、局部与精确梯度、归并/保留掩码、逆向 dual 和诊断。C++ 内部两趟观察器验证选定的逆向 support。fixture 检查 Project/Manifest/exporter 哈希、安装源码树和重导出漂移 |
+| 76–77 / T21–T25 | JVP 限制不同 tangent 键数，补资源与数值边界回归，包括零 cotangent、相消共享参数、阈值相邻浮点值、64 位字边界和 512 wires |
+| 79–80 / T31 | 书面明确前向边界、逆向重建指标和部分批次 tracker 行为，拒绝无效每次调用资源覆盖 |
+
+macOS 27.2.1 arm64 本地验证使用 LLVM 23.1.6、CPython 3.13.18、PennyLane 0.45.1。常规环境通过 291 项 Python 测试，9 项可选框架用例由独立 wheel 环境覆盖。macOS arm64 wheel 的 300 项 Python 测试全部通过，含 Torch 2.15.0、JAX/JAXlib 0.7.1。核心 ASan/UBSan 通过 47 项。Julia 1.12.7 与 PauliPropagation.jl 0.9.2 的两次导出与仓库 fixture 字节一致。
