@@ -29,7 +29,7 @@ python -m pip install "/path/to/pennylane_pauliprop-0.0.2-cp313-cp313-macosx_15_
 The v0.0.2 candidate build matrix targets standard CPython 3.12, 3.13,
 and 3.14 on Linux x86_64 (manylinux_2_28) and macOS 15 or later on arm64.
 The installed device runs without Julia. CI candidate artifacts are listed
-under the **Release candidate wheels** workflow.
+under the **Release candidate wheels** workflow. See the [v0.0.2 candidate notes](docs/2026-12-07_v0.0.2-release-notes.md).
 
 To build from source, install a C++20 compiler and CMake 3.25 or newer, then run the following from the source directory. The build backend installs the Python build dependencies.
 

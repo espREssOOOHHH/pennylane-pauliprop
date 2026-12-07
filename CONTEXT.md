@@ -192,3 +192,11 @@ macOS 27.2.1 arm64，Homebrew LLVM 23.1.6，CPython 3.13.18，PennyLane 0.45.1�
 
 完整质量门禁 `./scripts/check.sh` 通过 57 项 CTest、372 项默认 pytest
 （9 项可选接口用例跳过）、静态检查、fixture、VQE 和 Release benchmark 冒烟。
+
+## M6 发布候选收尾（2026-12-07）
+
+首轮提交 `996698d` 的 [wheel 矩阵](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47749435121) 与[质量 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47749435036) 均通过。本轮候选继续使用 v0.0.2。
+
+- T35。CI 构建一次 sdist，再由两组目标平台构建、安装并检查六个正式候选 wheel。Windows x64、Linux aarch64 和 macOS Intel 使用 CPython 3.13 运行同一隔离安装检查，用于确认原生可行性。
+- T36。候选汇总校验项目名、版本、六个受支持的 wheel 标签和许可清单，逐文件比较 sdist 与 wheel 的许可文本。汇总通过后生成 `BUILD-INFO.txt`、`SHA256SUMS` 及统一 Actions 产物 `pauliprop-release-candidate`。版本变更、安装范围及限制见 [v0.0.2 候选说明](docs/2026-12-07_v0.0.2-release-notes.md)。
+- 验证基于 `996698d` 加本节关联改动。锁定 cibuildwheel 3.3.1 的三个可行性选择器均能解析。候选汇总单元测试覆盖成功、缺失、重复、意外平台及许可内容不一致。实际原生测试与归档结果见候选工作流。

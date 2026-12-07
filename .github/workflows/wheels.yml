@@ -16,32 +16,114 @@ permissions:
   contents: read
 
 jobs:
+  source:
+    name: Source distribution
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Build source distribution
+        run: |
+          python -m pip install uv==0.11.24
+          uv build --sdist --out-dir build/m6/source
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pauliprop-source
+          path: build/m6/source/*.tar.gz
+          if-no-files-found: error
+
   wheels:
     name: Wheels (${{ matrix.arch }})
+    needs: source
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
             arch: manylinux-x86_64
+            only: ''
           - os: macos-15
             arch: macos-arm64
+            only: ''
+          - os: windows-2025
+            arch: windows-x64-feasibility
+            only: cp313-win_amd64
+          - os: ubuntu-24.04-arm
+            arch: manylinux-aarch64-feasibility
+            only: cp313-manylinux_aarch64
+          - os: macos-15-intel
+            arch: macos-x86_64-feasibility
+            only: cp313-macosx_x86_64
     runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: pauliprop-source
+          path: source
+      - name: Install pinned wheel builder
+        run: python -m pip install cibuildwheel==3.3.1
+      - name: Build and test wheels from source distribution
+        shell: bash
+        env:
+          WHEEL_ONLY: ${{ matrix.only }}
+        run: |
+          args=()
+          if [ -n "$WHEEL_ONLY" ]; then
+            args+=(--only "$WHEEL_ONLY")
+          fi
+          python -m cibuildwheel "${args[@]}" --output-dir wheels source/*.tar.gz 2>&1 | tee wheel-build.log
+      - name: Annotate build failures
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f wheel-build.log ]; then
+            python - <<'PY'
+          from pathlib import Path
+
+          log = Path("wheel-build.log").read_text(encoding="utf-8", errors="replace")
+          tail = log[-10000:].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print(f"::error title=Wheel build log tail::{tail}")
+          PY
+          fi
+      - uses: actions/upload-artifact@v4
+        if: matrix.only == ''
+        with:
+          name: pauliprop-wheel-${{ matrix.arch }}
+          path: wheels/*.whl
+          if-no-files-found: error
+
+  candidate:
+    name: Verified release candidate
+    needs: wheels
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Install pinned build frontends
-        run: python -m pip install uv==0.11.24 cibuildwheel==3.3.1
-      - name: Build source distribution
-        run: uv build --sdist --out-dir build/m6/source
-      - name: Build and test wheels from source distribution
-        run: python -m cibuildwheel --output-dir build/m6/wheels build/m6/source/*.tar.gz
+      - uses: actions/download-artifact@v4
+        with:
+          name: pauliprop-source
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pauliprop-wheel-*
+          path: candidate-wheels
+      - name: Assemble and verify official artifacts
+        run: |
+          python -m pip install packaging==26.4
+          for wheel in candidate-wheels/*/*.whl; do
+            test ! -e "candidate/$(basename "$wheel")" || exit 1
+            cp "$wheel" candidate/
+          done
+          python scripts/check-release-candidate.py candidate --revision "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
-          name: pauliprop-${{ matrix.arch }}
-          path: |
-            build/m6/source/*.tar.gz
-            build/m6/wheels/*.whl
+          name: pauliprop-release-candidate
+          path: candidate/*
           if-no-files-found: error
