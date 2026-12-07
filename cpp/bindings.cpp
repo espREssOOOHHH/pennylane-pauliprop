@@ -273,48 +273,6 @@ void validate_product(const std::optional<std::vector<pauliprop::Scalar>>& produ
     }
 }
 
-template <typename Compute, typename Consume>
-void compute_ordered_windows(std::size_t count, std::size_t threads,
-                             std::pmr::memory_resource* memory, const Compute& compute,
-                             const Consume& consume) {
-    using pauliprop::gradient_detail::WorkingGradient;
-    if (threads <= 1 || count <= 1) {
-        for (std::size_t index = 0; index < count; ++index) {
-            consume(index, compute(index));
-        }
-        return;
-    }
-    struct Row {
-        std::optional<WorkingGradient> result;
-        std::exception_ptr error;
-    };
-    const auto width = std::min(count, threads);
-    std::pmr::vector<Row> window(width, memory);
-    for (std::size_t begin = 0; begin < count;) {
-        const auto active = std::min(width, count - begin);
-        pauliprop::for_ordered_workers(
-            active, threads,
-            [&](std::size_t offset) {
-                auto& row = window[offset];
-                try {
-                    row.result.emplace(compute(begin + offset));
-                } catch (...) {
-                    row.error = std::current_exception();
-                }
-            },
-            memory);
-        for (std::size_t offset = 0; offset < active; ++offset) {
-            auto& row = window[offset];
-            if (!row.result) {
-                std::rethrow_exception(row.error);
-            }
-            consume(begin + offset, *row.result);
-            row.result.reset();
-        }
-        begin += active;
-    }
-}
-
 template <typename Word>
 NativeGradientResult
 execute_gradient(const pauliprop::BasicCircuit<Word>& circuit,
@@ -341,7 +299,7 @@ execute_gradient(const pauliprop::BasicCircuit<Word>& circuit,
                    : gradient_detail::differentiate_in_workspace<Word>(
                          circuit, observable, slots, options, gradient_options, memory);
     };
-    compute_ordered_windows(
+    worker_detail::compute_ordered_windows(
         observables.size(), threads, memory, compute, [&](std::size_t index, const auto& result) {
             values.push_back(result.expectation);
             statistics.push_back(pack_stats(result.stats));

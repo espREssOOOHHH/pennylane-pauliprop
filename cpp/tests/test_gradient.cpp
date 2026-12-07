@@ -1,16 +1,20 @@
+#include <pauliprop/detail/ordered_workers.hpp>
 #include <pauliprop/differentiation/gradient.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <memory_resource>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 using namespace pauliprop;
@@ -213,4 +217,50 @@ TEST_CASE("Narrow-word gradients match the generic path at every limb boundary",
     check_boundary_derivatives<2>({65, 128});
     check_boundary_derivatives<4>({129, 256});
     check_boundary_derivatives<8>({257, 512});
+}
+
+namespace {
+
+constexpr std::size_t window_budget = std::size_t{64} * 1024;
+constexpr std::size_t retained_slots = (window_budget / sizeof(Scalar)) * 3 / 4;
+
+void exercise_failing_vjp_window(WorkspaceResource& workspace) {
+    constexpr std::size_t workers = 4;
+    constexpr std::size_t failing_slots = (window_budget / sizeof(Scalar)) / 2;
+    std::promise<void> first_result;
+    const auto first_ready = first_result.get_future();
+    const auto compute = [&](std::size_t index) {
+        std::pmr::vector<Scalar> gradient{&workspace};
+        if (index == 0) {
+            gradient.resize(retained_slots);
+            first_result.set_value();
+        } else if (index == workers - 1) {
+            using namespace std::chrono_literals;
+            if (first_ready.wait_for(5s) != std::future_status::ready) {
+                throw std::runtime_error("First worker did not allocate its row");
+            }
+            // This row would fit alone but cannot fit alongside the first result.
+            gradient.resize(failing_slots);
+        }
+        return gradient_detail::WorkingGradient{0.0, std::move(gradient), {}, false, {}};
+    };
+    std::vector<std::size_t> consumed;
+    const auto consume = [&](std::size_t index, const auto&) { consumed.push_back(index); };
+    REQUIRE_THROWS_AS(
+        worker_detail::compute_ordered_windows(workers, workers, &workspace, compute, consume),
+        ResourceLimitError);
+    CHECK((consumed == std::vector<std::size_t>{0, 1, 2}));
+}
+
+} // namespace
+
+TEST_CASE("Ordered VJP windows release retained gradient rows on worker budget failure", "[T33]") {
+    WorkspaceResource workspace{window_budget};
+    exercise_failing_vjp_window(workspace);
+    CHECK((workspace.peak_bytes() > retained_slots * sizeof(Scalar)));
+    CHECK((workspace.peak_bytes() <= window_budget));
+
+    std::pmr::vector<std::byte> retry{&workspace};
+    retry.resize(window_budget);
+    CHECK((workspace.peak_bytes() == window_budget));
 }

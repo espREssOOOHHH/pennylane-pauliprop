@@ -967,3 +967,67 @@ TEST_CASE("Candidate chunk allocations obey the shared budget and release on err
     retry.resize(budget);
     CHECK((workspace.peak_bytes() == budget));
 }
+
+namespace {
+
+constexpr Wire cross_chunk_wires = 14;
+
+Observable end_chunk_partners(Scalar angle) {
+    constexpr auto wires = cross_chunk_wires;
+    constexpr unsigned count = 8192;
+    PropagationWord first{wires};
+    first.set(0, Pauli::Z);
+    PropagationWord last{wires};
+    last.set(0, Pauli::X);
+    Observable observable{{first, std::cos(angle)}};
+    observable.reserve(count);
+    for (unsigned index = 1; index < count - 1; ++index) {
+        PropagationWord word{wires};
+        for (Wire wire = 1; wire < wires; ++wire) {
+            if ((index & (1U << (wire - 1U))) != 0U) {
+                word.set(wire, Pauli::Z);
+            }
+        }
+        observable.push_back({word, 0.125});
+    }
+    observable.push_back({last, std::sin(angle)});
+    return observable;
+}
+
+void require_end_chunk_cancellation(const Observable& observable, const PropagationResult& result) {
+    const auto less = [](const auto& lhs, const auto& rhs) { return lhs.word < rhs.word; };
+    REQUIRE(std::ranges::is_sorted(observable, less));
+    REQUIRE((result.terms.size() == observable.size() - 1));
+    REQUIRE((std::tie(result.stats.generated_terms, result.stats.merged_terms,
+                      result.stats.discarded_terms) ==
+             std::tuple{observable.size() + 2, std::size_t{3}, std::size_t{0}}));
+    REQUIRE(std::ranges::none_of(
+        result.terms, [&](const auto& term) { return term.word == observable.back().word; }));
+}
+
+} // namespace
+
+TEMPLATE_TEST_CASE("Candidate workers cancel the same output word across the first and last chunks",
+                   "[T32]", HashPauliSum<PropagationWord>, SortedPauliSum<PropagationWord>) {
+    constexpr auto wires = cross_chunk_wires;
+    constexpr Scalar angle = 0.4;
+    PropagationWord generator{wires};
+    generator.set(0, Pauli::Y);
+    const Circuit circuit{
+        wires,
+        BasisState::zero(wires),
+        {PauliRotationOperation{generator, angle}},
+    };
+    const auto observable = end_chunk_partners(angle);
+    const PropagationOptions options;
+    const auto serial = propagate<TestType>(circuit, observable, options);
+    // The unique X0 and Z0 are the two ends of canonical order and are in
+    // different workers for every parallel partition. X0 must cancel at merge.
+    require_end_chunk_cancellation(observable, serial);
+    for (const std::size_t threads : {1, 2, 4, 8}) {
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            CAPTURE(threads, repeat);
+            require_candidate_result<TestType>(circuit, observable, options, serial, threads);
+        }
+    }
+}

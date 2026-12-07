@@ -329,3 +329,26 @@ def test_another_native_call_completes_during_a_native_call_with_gil_released(mo
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         assert any(overlap_once(pool) for _ in range(3))
+
+
+def test_vjp_workspace_recovers_after_parallel_gradient_allocation_failure():
+    measurements = [
+        qml.expval(qml.X(0)),
+        qml.expval(qml.Y(0)),
+        qml.expval(qml.Z(0)),
+        qml.expval(qml.Identity(0)),
+    ]
+    deep = qml.tape.QuantumScript([qml.RY(0.01, 0) for _ in range(256)], measurements)
+    shallow = qml.tape.QuantumScript([qml.RY(0.01, 0)], measurements)
+    weights = (0.7, -0.2, 0.3, 0.4)
+    reference = qml.device("pauliprop.cpu", wires=1)
+    bounded = qml.device("pauliprop.cpu", wires=1, threads=4, max_workspace_bytes=8192)
+
+    # Both calls open a four-row window and decode exactly the same one-term
+    # measurements. Only the deeper circuit's derivative scratch exceeds the cap.
+    expected_small = reference.compute_vjp(shallow, weights)
+    np.testing.assert_array_equal(bounded.compute_vjp(shallow, weights), expected_small)
+    with pytest.raises(RuntimeError, match="max_workspace_bytes"):
+        bounded.compute_vjp(deep, weights)
+    np.testing.assert_array_equal(bounded.compute_vjp(shallow, weights), expected_small)
+    assert np.linalg.norm(reference.compute_vjp(deep, weights)) > 0

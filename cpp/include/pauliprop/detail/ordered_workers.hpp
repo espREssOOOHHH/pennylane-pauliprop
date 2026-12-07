@@ -5,8 +5,10 @@
 #include <cstddef>
 #include <exception>
 #include <memory_resource>
+#include <optional>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace pauliprop {
@@ -91,6 +93,51 @@ void for_ordered_workers(std::size_t count, std::size_t threads, const Work& wor
     }
 }
 
+namespace worker_detail {
+
+// Keep a bounded set of owning results and consume them in input order.
+template <typename Compute, typename Consume>
+void compute_ordered_windows(std::size_t count, std::size_t threads,
+                             std::pmr::memory_resource* memory, const Compute& compute,
+                             const Consume& consume) {
+    if (threads <= 1 || count <= 1) {
+        for (std::size_t index = 0; index < count; ++index) {
+            consume(index, compute(index));
+        }
+        return;
+    }
+    struct Row {
+        std::optional<std::invoke_result_t<const Compute&, std::size_t>> result;
+        std::exception_ptr error;
+    };
+    const auto width = std::min(count, threads);
+    std::pmr::vector<Row> window(width, memory);
+    for (std::size_t begin = 0; begin < count;) {
+        const auto active = std::min(width, count - begin);
+        pauliprop::for_ordered_workers(
+            active, threads,
+            [&](std::size_t offset) {
+                auto& row = window[offset];
+                try {
+                    row.result.emplace(compute(begin + offset));
+                } catch (...) {
+                    row.error = std::current_exception();
+                }
+            },
+            memory);
+        for (std::size_t offset = 0; offset < active; ++offset) {
+            auto& row = window[offset];
+            if (!row.result) {
+                std::rethrow_exception(row.error);
+            }
+            consume(begin + offset, *row.result);
+            row.result.reset();
+        }
+        begin += active;
+    }
+}
+
+} // namespace worker_detail
 } // namespace pauliprop
 
 #endif // PENNYLANE_PAULIPROP_DETAIL_ORDERED_WORKERS_HPP

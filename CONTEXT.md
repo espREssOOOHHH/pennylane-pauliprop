@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-06（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M3 审查整改已合并至 `develop`（合并提交 `2bc3d9c`）；当前工作分支为 `feature/20261206-m5-performance`，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
+更新：2026-12-07（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M5 的 feature 分支为 `feature/20261206-m5-performance`，集成目标为 `develop`，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
 
 ## 阶段与待验收
 
@@ -10,7 +10,7 @@
 | M2 | 已验收并合入 develop | T07–T15 的 C++ 部分；完整 JSON 驱动逐门及全电路 oracle、多种子差分、基础 benchmark；Linux/macOS quality 与 Linux ASan/UBSan 远端 CI 通过 |
 | M3 | 已完成并纳入 v0.0.1 发布基线 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
 | M4 | 已通过本地与远端验收并合入 develop | T21–T31，原生一阶微分及 Julia Rewind 数值对照 |
-| M5 | 已完成原生实现和审查整改 | T32–T34。原生工作区预算、全路径字宽派发、固定顺序并行 VJP、tape 与候选块并行及可复现基准已就绪 |
+| M5 | 已完成最终复审整改 | T32–T34。原生工作区预算、全路径字宽派发、固定顺序并行 VJP、tape 与候选块并行及可复现基准已就绪 |
 | M6 | 未开始 | T35–T36 发布、wheel/许可/平台矩阵 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 在 M2/M3 显式拒绝，不是已实现的内存预算。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md)。
@@ -164,6 +164,16 @@ PennyLane 的 65-wire 混合电路、16 个测量，1/2/4/8 线程 Jacobian 中�
 
 8-wire Local Jacobian 与 Rewind VJP 相对无截断 Exact 的 L2 误差分别约为 0.2156、0.1616，方向余弦约为 0.9765、0.9870。结果为单机固定 workload，适用的对照边界和重跑方法见 [benchmark README](benchmarks/README.md)。本地产物位于 `build/m5/review`，可交付的证据 ZIP 含 runtime JSON/CSV、C++/Julia 原始采样、误差–时间–内存对照、工具版本和 M4 至本轮的准确源码差异。
 
-验收环境为 macOS 27.2.1 / Apple M4 arm64、Homebrew LLVM 23.1.6、CPython 3.13.18、PennyLane 0.45.1。`./scripts/check.sh` 通过 54 项 CTest、371 项默认 pytest（9 项可选接口用例跳过）、Ruff、clang-format、clang-tidy、fixture 检查、VQE 和 Release benchmark 冒烟。隔离 Release wheel 通过全部 380 项 pytest，含 Torch 2.15.0 和 JAX/JAXlib 0.7.1。Apple Clang 21.0.0 下运行 `CXX=/usr/bin/clang++ ./scripts/check-core.sh core-test-sanitized core-test-tsan`，ASan/UBSan 和 TSan 各通过 54 项核心测试。远端验收以本轮提交的 CI 为准。
+验收环境为 macOS 27.2.1 / Apple M4 arm64、Homebrew LLVM 23.1.6、CPython 3.13.18、PennyLane 0.45.1。`./scripts/check.sh` 通过 54 项 CTest、371 项默认 pytest（9 项可选接口用例跳过）、Ruff、clang-format、clang-tidy、fixture 检查、VQE 和 Release benchmark 冒烟。隔离 Release wheel 通过全部 380 项 pytest，含 Torch 2.15.0 和 JAX/JAXlib 0.7.1。Apple Clang 21.0.0 下的 ASan/UBSan 通过 54 项。复审确认旧的 `core-test-tsan` 测试预设指向 ASan/UBSan 目录，因此这次记录只能作为 ASan/UBSan 的验收证据。远端验收以本轮提交的 CI 为准。
 
 [CI 47629555789](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47629555789) 的 macOS Quality 与 Linux ASan/UBSan 通过。Ubuntu LLVM 18 将 Catch2 宏展开计入字长回归函数的复杂度。本轮将 Jacobian 与 JVP 的断言拆为两个函数，并保留断言和输入覆盖。
+
+## M5 最终复审（2026-12-07）
+
+复审基线为 `40cef35`，其 [CI 47629957198](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47629957198) 的 Linux/macOS Quality 与 Linux ASan/UBSan 均通过。以下验收对应此基线加本节整改的工作区。
+
+- T32。增加基于 canonical 首尾项的跨候选块相消用例。Hash 和 Sorted 在 1/2/4/8 线程下各重复三次，对照最终项、期望值及完整传播统计。
+- T33。修正 CTest 的 TSan 构建目录。新增 VJP 窗口的受控故障测试，在首行仍占用预算时触发末行超限，检查错误顺序及同一分配器能否重新使用完整预算。Device 回归以同样的四个单项测量覆盖深电路进入梯度计算后的超限和同一 Device 的重试。SDS、ADR 与双语 README 明确只读 gate IR 和 Clifford wire 向量按输入存储计量。
+- T34。复审独立核对了前一轮 148 组 Device 配置、740 个计时样本、C++/Julia 采样与 Pareto 数据。整改复用了相同的 benchmark 口径和数据。
+
+macOS 27.2.1 arm64，Homebrew LLVM 23.1.6，CPython 3.13.18，PennyLane 0.45.1。`./scripts/check.sh` 通过 57 项 CTest、372 项默认 pytest（9 项可选接口用例跳过）、静态检查、VQE 和 Release benchmark 冒烟。隔离 Release wheel 专项验证通过 381 项 pytest，含 Torch 2.15.0 及 JAX/JAXlib 0.7.1。TSan 和 ASan/UBSan 通过 `CXX=/usr/bin/clang++ ./scripts/check-core.sh core-test-sanitized core-test-tsan` 复现，使用 Apple Clang 21.0.0。核验 CTest 分别从 `build/core-test-sanitized` 和 `build/core-test-tsan` 执行，后者的测试二进制链接 TSan 运行库。两套 sanitizer 各通过 57 项核心测试。

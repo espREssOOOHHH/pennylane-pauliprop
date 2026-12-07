@@ -126,7 +126,7 @@
     },
     {
       "name": "core-test-tsan",
-      "configurePreset": "core-test-sanitized",
+      "configurePreset": "core-test-tsan",
       "output": {
         "outputOnFailure": true
       },
