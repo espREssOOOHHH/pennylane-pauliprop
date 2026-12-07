@@ -23,8 +23,13 @@ flowchart LR
 Use Python 3.12–3.14. Install a compatible wheel from the [GitHub Releases page](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases) if one is available for your platform and Python version.
 
 ```sh
-python -m pip install ./pennylane_pauliprop-*.whl
+python -m pip install "/path/to/pennylane_pauliprop-0.0.2-cp313-cp313-macosx_15_0_arm64.whl"
 ```
+
+The v0.0.2 candidate build matrix targets standard CPython 3.12, 3.13,
+and 3.14 on Linux x86_64 (manylinux_2_28) and macOS 15 or later on arm64.
+The installed device runs without Julia. CI candidate artifacts are listed
+under the **Release candidate wheels** workflow.
 
 To build from source, install a C++20 compiler and CMake 3.25 or newer, then run the following from the source directory. The build backend installs the Python build dependencies.
 
@@ -61,10 +66,18 @@ For non-JIT JAX with Rewind, keep `device_vjp=False` so PennyLane can multiply t
 
 Select the sorted forward backend with `storage="sorted"` and enable parallel execution with `threads=4`. Use `max_workspace_bytes` to limit native scratch per tape. The read-only native gate and wire representation counts as input storage. PennyLane Tracker reports its peak as `peak_workspace_bytes`. Leave headroom for parallel allocation overlap when setting the cap. The defaults are Hash and one thread.
 
+| Limit | Current scope |
+| --- | --- |
+| Devices and states | CPU, up to 512 wires, zero state and computational `BasisState` |
+| Measurements | Analytic Pauli expectation values; finite shots, samples, counts, state and density matrices are unsupported |
+| Circuits | Supported gates and decompositions; mid-circuit measurements, arbitrary state preparation, and general noise are unsupported |
+| Differentiation | First order; Rewind JVP, higher derivatives, and JAX JIT are unsupported |
+
 See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
 
 ## Software stack and references
 
 - C++20 core, CMake and nanobind for the Python extension, and scikit-build-core for packaging.
 - PennyLane 0.45.x and NumPy 2 for the Python device, with Catch2 and pytest for regression tests.
+- The project source uses [Apache-2.0](LICENSE). The [NOTICE](NOTICE) records bundled components and the provenance of Julia reference data.
 - PauliPropagation.jl v0.9.2 is the pinned numerical reference. See the [Julia fixture guide](reference/julia/README.md), [software design specification](docs/SDS.md), and [benchmark guide](benchmarks/README.md).

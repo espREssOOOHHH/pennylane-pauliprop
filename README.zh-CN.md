@@ -23,8 +23,12 @@ flowchart LR
 使用 Python 3.12–3.14。如果 [GitHub Releases](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases) 提供与你的平台和 Python 版本匹配的 wheel，可下载后安装。
 
 ```sh
-python -m pip install ./pennylane_pauliprop-*.whl
+python -m pip install "/path/to/pennylane_pauliprop-0.0.2-cp313-cp313-macosx_15_0_arm64.whl"
 ```
+
+v0.0.2 候选构建覆盖标准 CPython 3.12、3.13 和 3.14，目标为 Linux x86_64
+（manylinux_2_28）及 macOS 15 或更新版本的 arm64 平台。设备运行无需 Julia。
+候选构建产物可在 CI 的 **Release candidate wheels** 工作流中查看。
 
 从源码安装时，先安装支持 C++20 的编译器和 CMake 3.25 或更新版本，再进入源码目录执行以下命令。构建后端会安装所需的 Python 构建依赖。
 
@@ -61,10 +65,18 @@ print(qml.grad(circuit)(angle))  # -0.389418342...
 
 设置 `storage="sorted"` 可选用有序向量前向后端，设置 `threads=4` 可并行执行 tape、测量或大型前向候选块。默认为 Hash 和单线程。用 `max_workspace_bytes` 限制每条 tape 的原生工作区。原生只读门和 wire 表示按输入存储计量。Tracker 的 `peak_workspace_bytes` 提供实测峰值。设置预算时应给并行分配重叠留出余量。
 
+| 限制 | 当前范围 |
+| --- | --- |
+| 设备与初态 | CPU、最多 512 wires，支持全零初态和计算基 `BasisState` |
+| 测量 | 解析 Pauli 期望值；暂不支持有限 shots、samples、counts、态矢量及密度矩阵 |
+| 电路 | 支持列出的门及分解；暂不支持中途测量、任意初态准备及通用噪声 |
+| 微分 | 一阶梯度；暂不支持 Rewind JVP、高阶微分和 JAX JIT |
+
 可运行 [VQE 示例](examples/vqe.py) 查看如何使用 parameter-shift 优化电路。
 
 ## 软件栈与参考资料
 
 - C++20 核心，使用 CMake 和 nanobind 构建 Python 扩展，使用 scikit-build-core 打包。
 - Python 设备使用 PennyLane 0.45.x 和 NumPy 2，回归测试使用 Catch2 和 pytest。
+- 项目源码采用 [Apache-2.0](LICENSE)。[NOTICE](NOTICE) 记录 wheel 捆绑的组件及 Julia 对照数据来源。
 - 固定使用 PauliPropagation.jl v0.9.2 作数值参考。参见 [Julia 对照数据指南](reference/julia/README.md)、[软件设计规格](docs/SDS.md) 和 [基准测试指南](benchmarks/README.md)。

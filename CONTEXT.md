@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-07（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M5 的 feature 分支为 `feature/20261206-m5-performance`，集成目标为 `develop`，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
+更新：2026-12-07（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M5 已合入 `develop`（`2b96067`）。M6 在 `feature/20261207-m6-release-candidate` 开发，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
 
 ## 阶段与待验收
 
@@ -11,7 +11,7 @@
 | M3 | 已完成并纳入 v0.0.1 发布基线 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
 | M4 | 已通过本地与远端验收并合入 develop | T21–T31，原生一阶微分及 Julia Rewind 数值对照 |
 | M5 | 已完成最终复审整改 | T32–T34。原生工作区预算、全路径字宽派发、固定顺序并行 VJP、tape 与候选块并行及可复现基准已就绪 |
-| M6 | 未开始 | T35–T36 发布、wheel/许可/平台矩阵 |
+| M6 | 进行中 | T35–T36。已实现候选构建、隔离 wheel 检查、许可和双语能力说明。远端 wheel 矩阵及正式发布验收待核验 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 在 M2/M3 显式拒绝，不是已实现的内存预算。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md)。
 
@@ -177,3 +177,18 @@ PennyLane 的 65-wire 混合电路、16 个测量，1/2/4/8 线程 Jacobian 中�
 - T34。复审独立核对了前一轮 148 组 Device 配置、740 个计时样本、C++/Julia 采样与 Pareto 数据。整改复用了相同的 benchmark 口径和数据。
 
 macOS 27.2.1 arm64，Homebrew LLVM 23.1.6，CPython 3.13.18，PennyLane 0.45.1。`./scripts/check.sh` 通过 57 项 CTest、372 项默认 pytest（9 项可选接口用例跳过）、静态检查、VQE 和 Release benchmark 冒烟。隔离 Release wheel 专项验证通过 381 项 pytest，含 Torch 2.15.0 及 JAX/JAXlib 0.7.1。TSan 和 ASan/UBSan 通过 `CXX=/usr/bin/clang++ ./scripts/check-core.sh core-test-sanitized core-test-tsan` 复现，使用 Apple Clang 21.0.0。核验 CTest 分别从 `build/core-test-sanitized` 和 `build/core-test-tsan` 执行，后者的测试二进制链接 TSan 运行库。两套 sanitizer 各通过 57 项核心测试。
+
+
+## M6 发布候选首轮（2026-12-07）
+
+以 `develop` 的 `2b96067` 为基线。候选使用 v0.0.2。CI 先生成 sdist，再使用 cibuildwheel 3.3.1 构建、修复和安装各平台 wheel，把通过检查的候选归档到 Actions。
+
+| 验收 | 当前覆盖 |
+|---|---|
+| T35 | 目标矩阵为 Linux x86_64（manylinux_2_28）与 macOS arm64（部署目标 15.0），每个平台覆盖标准 CPython 3.12–3.14。`python -I scripts/check-wheel.py` 从独立环境验证 wheel 和原生扩展的版本、PennyLane 插件发现、多测量前向及原生一阶梯度。运行检查仅暴露虚拟环境 PATH，并阻断 Python 网络连接和外部进程调用。 |
+| T36 | sdist 包含项目 LICENSE、NOTICE、nanobind 3.1.0 与 robin-map 的许可文本以及验收脚本。wheel 核对 SPDX 许可表达式及实际随附文本。双语 README 公开候选平台、能力与使用边界。 |
+
+本地 macOS 27.2.1 / Apple M4 arm64 / Homebrew Clang 23.1.6 从同一 sdist 构建三个 `macosx_15_0_arm64` wheel。Python 3.12.13、3.13.18、3.14.6 分别在独立 venv 使用锁定运行时依赖完成检查，PennyLane 为 0.45.1。cibuildwheel 枚举了全部六个目标，远端构建和验收以实际运行结果为准。Windows 等其他平台还需单独执行原生可行性验证。
+
+完整质量门禁 `./scripts/check.sh` 通过 57 项 CTest、372 项默认 pytest
+（9 项可选接口用例跳过）、静态检查、fixture、VQE 和 Release benchmark 冒烟。

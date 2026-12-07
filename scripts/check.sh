@@ -8,8 +8,8 @@ fi
 # Native sources are not tracked by uv's default editable cache key. Force a
 # rebuild and installation before running Python tests against the installed module.
 uv sync --locked --group dev --reinstall-package pennylane-pauliprop
-uv run --no-sync ruff check python tests examples benchmarks/measure_runtime.py scripts/generate_julia_fixture.py
-uv run --no-sync ruff format --check python tests examples benchmarks/measure_runtime.py scripts/generate_julia_fixture.py
+uv run --no-sync ruff check python tests examples benchmarks/measure_runtime.py scripts/generate_julia_fixture.py scripts/check-wheel.py
+uv run --no-sync ruff format --check python tests examples benchmarks/measure_runtime.py scripts/generate_julia_fixture.py scripts/check-wheel.py
 python3 scripts/generate_julia_fixture.py --check
 
 rg --files cpp benchmarks -g '*.cpp' -g '*.hpp' -g '*.h' | xargs clang-format --dry-run --Werror
