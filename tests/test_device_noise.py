@@ -120,6 +120,44 @@ def test_zero_probability_still_applies_truncation(storage):
     assert device.execute(noisy) == 0.0
 
 
+@pytest.mark.parametrize("storage", ["hash", "sorted"])
+def test_noisy_local_gradient_matches_finite_difference_with_active_pruning(storage):
+    device = qml.device(
+        "pauliprop.cpu", storage=storage, min_abs_coeff=0.3, gradient_semantics="local_truncated"
+    )
+
+    def make_tape(angles):
+        return qml.tape.QuantumScript(
+            [qml.RY(angles[0], 0), qml.AmplitudeDamping(0.25, 0), qml.RY(angles[1], 0)],
+            [qml.expval(qml.Z(0))],
+            trainable_params=[0, 2],
+        )
+
+    angles = np.array([0.35, 0.2])
+    direction = np.array([0.6, -0.2])
+    tape = make_tape(angles)
+    with qml.Tracker(device) as tracker:
+        value, jacobian = device.execute_and_compute_derivatives(tape)
+    assert value == pytest.approx(0.75 * np.prod(np.cos(angles)), abs=1e-12)
+    assert tracker.history["pauli_stats"][0][0]["discarded_terms"] == 3
+
+    step = 1e-5
+    numerical = np.array(
+        [
+            (
+                device.execute(make_tape(angles + step * offset))
+                - device.execute(make_tape(angles - step * offset))
+            )
+            / (2 * step)
+            for offset in np.eye(2)
+        ]
+    )
+    assert np.all(np.abs(numerical) > 0.1)
+    assert jacobian == pytest.approx(numerical, abs=1e-9)
+    assert device.compute_jvp(tape, direction) == pytest.approx(numerical @ direction, abs=1e-9)
+    assert device.compute_vjp(tape, -0.4) == pytest.approx(-0.4 * numerical, abs=1e-9)
+
+
 def test_workspace_budget_covers_noisy_gradient():
     device = qml.device("pauliprop.cpu")
     tape = qml.tape.QuantumScript(

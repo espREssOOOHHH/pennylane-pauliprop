@@ -12,7 +12,7 @@
 | M4 | 已通过本地与远端验收并合入 develop | T21–T31，原生一阶微分及 Julia Rewind 数值对照 |
 | M5 | 已完成最终复审整改 | T32–T34。原生工作区预算、全路径字宽派发、固定顺序并行 VJP、tape 与候选块并行及可复现基准已就绪 |
 | M6 | 已完成发布候选及审查整改 | T35–T36。已实现候选构建、隔离 wheel 检查、许可和双语能力说明。候选矩阵及验收结果见 M6 记录 |
-| M7 | 固定概率单线通道已实现 | T37–T39。退极化、振幅阻尼、对旋转参数的一阶微分和资源边界 |
+| M7 | 开发与本地验收完成，待独立审查 | T37–T39。退极化、振幅阻尼、对旋转参数的一阶微分和资源边界 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
 
@@ -236,3 +236,10 @@ Ruff、clang-format、clang-tidy、Julia fixture 检查、VQE 和 Release benchm
 60 项 CTest，无 ASan/UBSan 报告。由同一工作区 sdist 构建的 macOS arm64
 Release wheel 通过独立环境的插件冒烟及全部 431 项 pytest，含 Torch 2.15.0
 与非 JIT JAX/JAXlib 0.7.1。
+
+送审前在 `f72c3ff` 上补齐 T38 的非退化用例。对振幅阻尼前后的两个旋转角，
+在三个非零 Pauli 候选被截断的条件下，用独立中央差分核对 Jacobian、JVP 和
+VJP。Hash 与 Sorted 均通过。开发环境为 424 项 pytest 通过、9 项跳过，
+复用生产代码相同的隔离 wheel 环境通过全部 433 项 pytest。
+原生代码提交 `f72c3ff` 的 [远端 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48016311006)
+已通过 Linux、macOS 质量检查及 Linux ASan/UBSan。
