@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-07（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M5 已合入 `develop`（`2b96067`）。M6 在 `feature/20261207-m6-release-candidate` 开发，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
+更新：2026-12-08（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M5 已合入 `develop`（`2b96067`）。M6 在 `feature/20261207-m6-release-candidate` 开发，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
 
 ## 阶段与待验收
 
@@ -11,7 +11,7 @@
 | M3 | 已完成并纳入 v0.0.1 发布基线 | 插件隔离 wheel 安装、动态/固定 wires、随机 2/4/8/12 wire QNode、受控门及 adjoint 分解、广播前向、梯度 transform、有损策略、tracker 和完整 VQE 示例均已覆盖；广播参数 Jacobian 仍受 PennyLane 0.45.1 transform 限制 |
 | M4 | 已通过本地与远端验收并合入 develop | T21–T31，原生一阶微分及 Julia Rewind 数值对照 |
 | M5 | 已完成最终复审整改 | T32–T34。原生工作区预算、全路径字宽派发、固定顺序并行 VJP、tape 与候选块并行及可复现基准已就绪 |
-| M6 | 进行中 | T35–T36。已实现候选构建、隔离 wheel 检查、许可和双语能力说明。远端 wheel 矩阵及正式发布验收待核验 |
+| M6 | 已完成发布候选及审查整改 | T35–T36。已实现候选构建、隔离 wheel 检查、许可和双语能力说明。候选矩阵及验收结果见 M6 记录 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 在 M2/M3 显式拒绝，不是已实现的内存预算。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md)。
 
@@ -200,3 +200,15 @@ macOS 27.2.1 arm64，Homebrew LLVM 23.1.6，CPython 3.13.18，PennyLane 0.45.1�
 - T35。CI 构建一次 sdist，再由两组目标平台构建、安装并检查六个正式候选 wheel。Windows x64、Linux aarch64 和 macOS Intel 使用 CPython 3.13 运行同一隔离安装检查，用于确认原生可行性。
 - T36。候选汇总校验项目名、版本、六个受支持的 wheel 标签和许可清单，逐文件比较 sdist 与 wheel 的许可文本。汇总通过后生成 `BUILD-INFO.txt`、`SHA256SUMS` 及统一 Actions 产物 `pauliprop-release-candidate`。版本变更、安装范围及限制见 [v0.0.2 候选说明](docs/2026-12-07_v0.0.2-release-notes.md)。
 - 验证基于 `996698d` 加本节关联改动。锁定 cibuildwheel 3.3.1 的三个可行性选择器均能解析。候选汇总单元测试覆盖成功、缺失、重复、意外平台及许可内容不一致。实际原生测试与归档结果见候选工作流。
+
+
+## M6 审查整改（2026-12-08）
+
+在 `8ca5594` 的基础上修复 M6-01 至 M6-05。该基线的[候选矩阵](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47750669281)和[质量 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/47750669338)均通过。
+
+- T35。来自同一 sdist 的六个正式 wheel 按单个发行标签验收。Linux 使用 auditwheel 的 `--only-plat`，保留目标 manylinux 标签。三项 CPython 3.13 原生可行性验证沿用同一安装检查。
+- T36。候选汇总器核对 wheel 文件名与内部 WHEEL、PEP 639 许可声明、Requires-Python 和 sdist 中的 Julia 上游许可。上游许可仅随包含参考工具和 fixture 的 sdist 分发。SHA-256 清单覆盖六个 wheel、sdist 与 BUILD-INFO；归档上传后，流水线重新下载、逐文件对比并复算校验和。
+- 本地用 `pytest -q tests/test_release_candidate.py` 验证候选集和篡改回归。环境为 macOS arm64、Python 3.13.18、PennyLane 0.45.1。正式候选验收以此次代码提交的候选矩阵和质量 CI 为准。
+
+同内容工作区通过完整门禁（57 项 CTest、389 项默认 pytest、9 项可选用例跳过）。
+隔离 Release wheel 验证通过 398 项 pytest，含 Torch 与非 JIT JAX。

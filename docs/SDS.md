@@ -530,7 +530,7 @@ CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module
 | T33 | ASan/UBSan；支持时 TSan；GIL 并发与生命周期 |
 | T34 | 可复现 benchmark 生成原始 JSON/CSV，不要求所有 workload 加速 |
 | T35 | 干净 wheel 环境无 Julia；Linux/macOS 目标 CI |
-| T36 | 许可证/NOTICE、README 能力表、梯度语义与已知限制 |
+| T36 | 许可证/NOTICE、README 能力表、梯度语义与已知限制；候选目录仅包含声明的产物，每个正式 wheel 的文件名和内部 WHEEL 必须使用同一个指定标签，SHA-256 清单覆盖来源记录和所有分发包 |
 
 额外关键 fixture：`RY(θ)|0⟩` 的 Z 期望值 cosθ、梯度 -sinθ；`RX(θ)|0⟩` 的 Y 期望值 -sinθ；Bell state XX=1、YY=-1、ZZ=1；共享变量 `RY(x); RY(x)` 的 Z 梯度 -2sin(2x)。测试近似 VJP 不误用合并 observable。有限差分对照固定 mask 时，应同时确保 ±h 两侧 mask 相同，否则此测试不能证明 local gradient 错误。
 

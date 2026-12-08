@@ -125,5 +125,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: pauliprop-release-candidate
-          path: candidate/*
+          path: |
+            candidate/*.tar.gz
+            candidate/*.whl
+            candidate/BUILD-INFO.txt
+            candidate/SHA256SUMS
           if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        with:
+          name: pauliprop-release-candidate
+          path: verified-download
+      - name: Verify downloaded candidate
+        run: |
+          diff -r candidate verified-download
+          cd verified-download
+          sha256sum --strict --check SHA256SUMS
