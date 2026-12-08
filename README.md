@@ -73,6 +73,12 @@ Select the sorted forward backend with `storage="sorted"` and enable parallel ex
 | Circuits | Supported gates and decompositions; mid-circuit measurements, arbitrary state preparation, and general noise are unsupported |
 | Differentiation | First order; Rewind JVP, higher derivatives, and JAX JIT are unsupported |
 
+The M7 development branch supports `qml.DepolarizingChannel(p, wires=wire)`
+and `qml.AmplitudeDamping(p, wires=wire)` in analytic circuits. Use a fixed real
+probability in `[0, 1]`. Native Exact and LocalTruncated gradients differentiate
+rotation parameters in these circuits. Channel probabilities cannot be trained,
+and ApproximateRewind is unavailable for circuits containing a channel.
+
 See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
 
 ## Software stack and references

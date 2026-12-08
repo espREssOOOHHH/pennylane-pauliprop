@@ -4,6 +4,7 @@
 #include <pauliprop/detail/ordered_workers.hpp>
 #include <pauliprop/kernels/clifford.hpp>
 #include <pauliprop/kernels/pauli_rotation.hpp>
+#include <pauliprop/kernels/single_wire_channel.hpp>
 #include <pauliprop/storage/pauli_sum.hpp>
 #include <pauliprop/storage/workspace.hpp>
 
@@ -79,7 +80,7 @@ struct IdentityOperation {};
 struct GlobalPhaseOperation {};
 template <typename Word>
 using BasicOperation = std::variant<CliffordOperation, BasicPauliRotation<Word>, IdentityOperation,
-                                    GlobalPhaseOperation>;
+                                    GlobalPhaseOperation, SingleWireChannel>;
 
 template <typename Word> struct BasicCircuit {
     std::uint32_t num_wires;
@@ -160,6 +161,10 @@ inline void validate_operation(const BasicOperation<Word>& operation, std::uint3
                 if (!std::isfinite(item.angle)) {
                     throw std::invalid_argument("Pauli rotation angle must be finite");
                 }
+            } else if constexpr (std::is_same_v<Item, SingleWireChannel>) {
+                if (item.wire() >= num_wires) {
+                    throw std::invalid_argument("Noise channel wire index is out of range");
+                }
             }
         },
         operation);
@@ -207,6 +212,17 @@ template <typename Word>
                            static_cast<std::size_t>(partner != 0.0);
             }
             result = checked_count_add(result, branches);
+        }
+        return result;
+    }
+    if (const auto* channel = std::get_if<SingleWireChannel>(&operation)) {
+        std::size_t result = 0;
+        for (const auto& item : terms) {
+            channel->visit_expansion(item, [&](const auto& branch) {
+                if (branch.coeff != 0.0) {
+                    result = checked_count_add(result, 1);
+                }
+            });
         }
         return result;
     }
@@ -258,6 +274,12 @@ void visit_expansion(const BasicOperation<Word>& operation, const Term<Word>& te
                 for (std::size_t index = 0; index < mapped.size; ++index) {
                     emit(mapped.terms[index]);
                 }
+            } else if constexpr (std::is_same_v<Item, SingleWireChannel>) {
+                if (inverse) {
+                    throw std::invalid_argument(
+                        "Noise channels do not support inverse propagation");
+                }
+                item.visit_expansion(term, emit);
             }
         },
         operation);

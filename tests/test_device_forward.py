@@ -580,11 +580,11 @@ def test_structured_multiqubit_qnode_matches_default_qubit(wires):
 @pytest.mark.parametrize(
     "operation",
     [
-        lambda: qml.DepolarizingChannel(0.1, wires=0),
+        lambda: qml.PhaseDamping(0.1, wires=0),
         lambda: qml.measurements.MidMeasureMP(wires=0),
     ],
 )
-def test_noise_and_mid_circuit_measurement_are_rejected(operation):
+def test_unsupported_noise_and_mid_circuit_measurement_are_rejected(operation):
     device = qml.device("pauliprop.cpu", wires=1)
     tape = qml.tape.QuantumScript([operation()], [qml.expval(qml.Z(0))])
     with pytest.raises(ValueError, match="Unsupported operation"):

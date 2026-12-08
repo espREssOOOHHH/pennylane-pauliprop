@@ -27,6 +27,7 @@ _CLIFFORD = {
 }
 _ROTATIONS = {"RX", "RY", "RZ"}
 _PAULI_ROTATIONS = {"PauliRot", "MultiRZ", "IsingXX", "IsingYY", "IsingZZ"}
+_NOISE_CHANNELS = {"DepolarizingChannel", "AmplitudeDamping"}
 _NOOPS = {"Identity", "GlobalPhase"}
 _DECOMPOSE = {
     "Rot",
@@ -44,7 +45,7 @@ _DECOMPOSE = {
     "U2",
     "U3",
 }
-_NATIVE_GATES = _CLIFFORD | _ROTATIONS | _PAULI_ROTATIONS | _NOOPS
+_NATIVE_GATES = _CLIFFORD | _ROTATIONS | _PAULI_ROTATIONS | _NOOPS | _NOISE_CHANNELS
 _STAT_NAMES = (
     "discarded_l1",
     "discarded_l2_squared",
@@ -129,8 +130,9 @@ class PauliPropagationDevice(Device):
         """Select native first derivatives or leave explicit transforms to PennyLane."""
         self._validate_config(config)
         if circuit is not None:
+            method = config.gradient_method if config is not None else None
             self._validate_tape(
-                circuit, differentiated=config is not None and config.gradient_method is not None
+                circuit, differentiated=method is not None, native=method in ("device", "best")
             )
         if config is not None and config.gradient_method in ("device", "best"):
             return replace(
@@ -196,7 +198,7 @@ class PauliPropagationDevice(Device):
                 " unless diff_method='device' with approximate gradient semantics"
             )
 
-    def _validate_tape(self, tape, *, differentiated=False):
+    def _validate_tape(self, tape, *, differentiated=False, native=False):
         if tape.shots:
             raise ValueError("Finite shots are not supported")
         if self.wires is not None:
@@ -213,6 +215,11 @@ class PauliPropagationDevice(Device):
                 base = base.base
             if base.name not in _NATIVE_GATES | _DECOMPOSE:
                 raise ValueError(f"Unsupported operation: {operation.name}")
+            if base.name in _NOISE_CHANNELS:
+                if operation.name != base.name:
+                    raise ValueError(f"Unsupported operation: {operation.name}")
+                if native and self.gradient_semantics == "approximate_rewind":
+                    raise ValueError("Approximate Rewind does not support noise channels")
         for measurement in tape.measurements:
             if not isinstance(measurement, qml.measurements.ExpectationMP):
                 raise ValueError("Only analytic expectation measurements are supported")
@@ -225,6 +232,8 @@ class PauliPropagationDevice(Device):
             info = tape.par_info[index]
             if differentiated and info["op"].name == "BasisState":
                 raise ValueError("Trainable BasisState is unsupported")
+            if differentiated and info["op"].name in _NOISE_CHANNELS:
+                raise ValueError("Trainable noise probability is unsupported")
             if info["op_idx"] >= len(tape.operations) and (
                 differentiated or qml.math.requires_grad(all_parameters[index])
             ):
@@ -240,7 +249,7 @@ class PauliPropagationDevice(Device):
         try:
             self._validate_config(config)
             if circuit is not None:
-                self._validate_tape(circuit, differentiated=True)
+                self._validate_tape(circuit, differentiated=True, native=True)
         except ValueError:
             return False
         return True
@@ -255,7 +264,7 @@ class PauliPropagationDevice(Device):
 
     @qml.transform
     def _lower_native(tape, device):
-        device._validate_tape(tape, differentiated=True)
+        device._validate_tape(tape, differentiated=True, native=True)
         operations = []
         trainable = []
         original_index = 0
@@ -339,7 +348,7 @@ class PauliPropagationDevice(Device):
             raise ValueError("Finite shots are not supported")
         if tape.batch_size is not None:
             raise ValueError("Broadcasted tapes must pass through device preprocessing")
-        self._validate_tape(tape, differentiated=differentiated)
+        self._validate_tape(tape, differentiated=differentiated, native=differentiated)
         wires = list(self.wires) if self.wires is not None else list(tape.wires)
         if not wires:
             raise ValueError("At least one wire is required")
@@ -363,19 +372,26 @@ class PauliPropagationDevice(Device):
                 continue
             for part in self._expand_operation(operation):
                 mapped = [wire_map[wire] for wire in part.wires]
-                angle = 0.0
+                parameter = 0.0
                 name = part.name
                 if part.name in _ROTATIONS | _PAULI_ROTATIONS:
-                    angle = float(part.parameters[0])
-                    if not math.isfinite(angle):
+                    parameter = float(part.parameters[0])
+                    if not math.isfinite(parameter):
                         raise ValueError("Rotation angle must be finite")
+                elif name in _NOISE_CHANNELS:
+                    value = np.asarray(part.parameters[0])
+                    if value.ndim != 0 or value.dtype.kind not in "iuf":
+                        raise ValueError("Noise probability must be a real scalar")
+                    parameter = float(value)
+                    if not 0.0 <= parameter <= 1.0:
+                        raise ValueError("Noise probability must be finite and in [0, 1]")
                 # The lowered phase retains its trainable slot, but the native no-op
                 # only needs that slot and the established zero payload.
                 if name == "GlobalPhase" and not math.isfinite(float(part.parameters[0])):
                     raise ValueError("GlobalPhase parameter must be finite")
                 if part.name == "PauliRot":
                     name = f"PauliRot:{part.hyperparameters['pauli_word']}"
-                gates.append((name, mapped, angle))
+                gates.append((name, mapped, parameter))
                 if len(gates) > 4096:
                     raise ValueError("Circuit exceeds the serialized gate limit")
         observables = []

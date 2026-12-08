@@ -111,6 +111,18 @@ Word multiwire_generator(std::uint32_t num_wires, const std::string& name,
     return generator;
 }
 
+pauliprop::SingleWireChannel make_channel(std::string_view name,
+                                          const std::vector<pauliprop::Wire>& wires,
+                                          pauliprop::Scalar probability) {
+    using namespace pauliprop;
+    if (wires.size() != 1) {
+        throw std::invalid_argument("Noise channel requires one wire");
+    }
+    const auto channel =
+        name == "DepolarizingChannel" ? NoiseChannel::Depolarizing : NoiseChannel::AmplitudeDamping;
+    return SingleWireChannel{wires.front(), channel, probability};
+}
+
 template <typename Word = pauliprop::PropagationWord>
 pauliprop::BasicCircuit<Word> make_circuit(std::uint32_t num_wires,
                                            const std::vector<pauliprop::Wire>& one_wires,
@@ -118,9 +130,9 @@ pauliprop::BasicCircuit<Word> make_circuit(std::uint32_t num_wires,
     using namespace pauliprop;
     BasicCircuit<Word> circuit{num_wires, BasisState::from_one_wires(num_wires, one_wires), {}};
     circuit.gates.reserve(gates.size());
-    for (const auto& [name, wires, angle] : gates) {
-        if (!std::isfinite(angle)) {
-            throw std::invalid_argument("Native gate angle must be finite");
+    for (const auto& [name, wires, parameter] : gates) {
+        if (!std::isfinite(parameter)) {
+            throw std::invalid_argument("Native operation parameter must be finite");
         }
         for (const auto wire : wires) {
             if (wire >= num_wires) {
@@ -137,11 +149,13 @@ pauliprop::BasicCircuit<Word> make_circuit(std::uint32_t num_wires,
             }
             Word generator{num_wires};
             generator.set(wires.front(), rotation_pauli(name));
-            circuit.gates.emplace_back(BasicPauliRotation<Word>{generator, angle});
+            circuit.gates.emplace_back(BasicPauliRotation<Word>{generator, parameter});
         } else if (name == "MultiRZ" || name == "IsingXX" || name == "IsingYY" ||
                    name == "IsingZZ" || name.starts_with("PauliRot:")) {
             const auto generator = multiwire_generator<Word>(num_wires, name, wires);
-            circuit.gates.emplace_back(BasicPauliRotation<Word>{generator, angle});
+            circuit.gates.emplace_back(BasicPauliRotation<Word>{generator, parameter});
+        } else if (name == "DepolarizingChannel" || name == "AmplitudeDamping") {
+            circuit.gates.emplace_back(make_channel(name, wires, parameter));
         } else {
             circuit.gates.emplace_back(CliffordOperation{clifford_gate(name), wires});
         }

@@ -15,6 +15,7 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <stdexcept>
 #include <string_view>
 #include <tuple>
 #include <vector>
@@ -59,6 +60,36 @@ Observable fixture_observable() {
 
 void require_term(const PropagationResult& result, std::string_view word, Scalar value) {
     REQUIRE((coefficient_of(result.terms, word) == Catch::Approx(value).margin(1e-12)));
+}
+
+TEMPLATE_TEST_CASE("Amplitude damping merges the emitted identity before truncation", "[T37][T39]",
+                   HashPauliSum<Word>, SortedPauliSum<Word>) {
+    const Circuit circuit{
+        2,
+        BasisState::zero(2),
+        {SingleWireChannel{1, NoiseChannel::AmplitudeDamping, 0.25}},
+    };
+    const Observable observable{term("ZZ", 1.0), term("ZI", -0.25)};
+    const auto result = propagate<TestType>(circuit, observable);
+    REQUIRE((result.terms.size() == 1));
+    require_term(result, "ZZ", 0.75);
+    REQUIRE((result.stats.generated_terms == 3));
+    REQUIRE((result.stats.merged_terms == 2));
+    REQUIRE((result.stats.discarded_terms == 0));
+}
+
+TEST_CASE("Channel parameters and target wires are validated at native entry points", "[T39]") {
+    REQUIRE_THROWS_AS((SingleWireChannel{0, NoiseChannel::Depolarizing, 1.25}),
+                      std::invalid_argument);
+    REQUIRE_THROWS_AS((SingleWireChannel{0, NoiseChannel::AmplitudeDamping,
+                                         std::numeric_limits<Scalar>::quiet_NaN()}),
+                      std::invalid_argument);
+    const Circuit invalid{
+        1,
+        BasisState::zero(1),
+        {SingleWireChannel{1, NoiseChannel::Depolarizing, 0.5}},
+    };
+    REQUIRE_THROWS_AS(propagate(invalid, Observable{}), std::invalid_argument);
 }
 
 bool terms_differ(const std::vector<Term<Word>>& lhs, const std::vector<Term<Word>>& rhs) {

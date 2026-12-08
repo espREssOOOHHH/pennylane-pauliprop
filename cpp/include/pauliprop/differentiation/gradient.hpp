@@ -74,6 +74,11 @@ inline void validate_gradient(const BasicCircuit<Word>& circuit, const Propagati
         if (jvp) {
             throw std::invalid_argument("Approximate Rewind does not support JVP");
         }
+        if (std::ranges::any_of(circuit.gates, [](const auto& gate) {
+                return std::holds_alternative<SingleWireChannel>(gate);
+            })) {
+            throw std::invalid_argument("Approximate Rewind does not support noise channels");
+        }
         break;
     default:
         throw std::invalid_argument("Unknown gradient semantics");

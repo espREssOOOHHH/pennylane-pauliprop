@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-08（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M5 已合入 `develop`（`2b96067`）。M6 在 `feature/20261207-m6-release-candidate` 开发，软件版本为 `0.0.2`。`main` 不接收日常功能提交。
+更新：2026-12-08（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M6 已合入 `develop`（`eb0f9cb`）。M7 在 `feature/20261208-m7-noise` 开发，沿用 `0.0.2` 开发版本。
 
 ## 阶段与待验收
 
@@ -12,8 +12,9 @@
 | M4 | 已通过本地与远端验收并合入 develop | T21–T31，原生一阶微分及 Julia Rewind 数值对照 |
 | M5 | 已完成最终复审整改 | T32–T34。原生工作区预算、全路径字宽派发、固定顺序并行 VJP、tape 与候选块并行及可复现基准已就绪 |
 | M6 | 已完成发布候选及审查整改 | T35–T36。已实现候选构建、隔离 wheel 检查、许可和双语能力说明。候选矩阵及验收结果见 M6 记录 |
+| M7 | 固定概率单线通道已实现 | T37–T39。退极化、振幅阻尼、对旋转参数的一阶微分和资源边界 |
 
-`max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 在 M2/M3 显式拒绝，不是已实现的内存预算。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md)。
+`max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
 
 ## 最新验证
 
@@ -212,3 +213,26 @@ macOS 27.2.1 arm64，Homebrew LLVM 23.1.6，CPython 3.13.18，PennyLane 0.45.1�
 
 同内容工作区通过完整门禁（57 项 CTest、389 项默认 pytest、9 项可选用例跳过）。
 隔离 Release wheel 验证通过 398 项 pytest，含 Torch 与非 JIT JAX。
+
+最终提交 `eb0f9cb` 的 [候选矩阵](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48004548887)
+和 [常规 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48004548813) 均通过，随后快进合入 `develop`。
+
+## M7 固定概率单线噪声（2026-12-08）
+
+本轮从 `eb0f9cb` 开始。通道仅接受固定概率，梯度作用于电路中的可训练旋转参数。
+实现和数学契约见 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
+
+| 验收 | 验证入口 |
+|---|---|
+| T37 | `tests/test_device_noise.py` 对照 default.mixed 的单线及多线 Pauli 期望、Hash/Sorted、线标签映射和概率边界；65-wire 完全阻尼用解析复位态对照 |
+| T38 | `tests/test_device_noise.py` 用 default.mixed 的 backprop 核对原生及 transform 梯度，另检查 JVP/VJP、LocalTruncated 掩码及联合执行 |
+| T39 | `cpp/tests/test_propagation.cpp` 和 `tests/test_device_noise.py` 覆盖概率与线索引校验、Z→I 归并相消、候选数、工作区预算、零概率门级截断及 Rewind/训练概率拒绝 |
+
+本地验证对象为 `eb0f9cb` 加本节对应 feature 工作区。环境为 macOS
+27.2.1 arm64、Homebrew LLVM 23.1.6、CPython 3.13.18 和 PennyLane 0.45.1。
+`./scripts/check.sh` 通过 60 项 CTest、422 项 pytest（9 项可选接口跳过）、
+Ruff、clang-format、clang-tidy、Julia fixture 检查、VQE 和 Release benchmark
+冒烟。Apple Clang 21.0.0 的 `./scripts/check-core.sh core-test-sanitized` 通过
+60 项 CTest，无 ASan/UBSan 报告。由同一工作区 sdist 构建的 macOS arm64
+Release wheel 通过独立环境的插件冒烟及全部 431 项 pytest，含 Torch 2.15.0
+与非 JIT JAX/JAXlib 0.7.1。

@@ -72,6 +72,11 @@ print(qml.grad(circuit)(angle))  # -0.389418342...
 | 电路 | 支持列出的门及分解；暂不支持中途测量、任意初态准备及通用噪声 |
 | 微分 | 一阶梯度；暂不支持 Rewind JVP、高阶微分和 JAX JIT |
 
+M7 开发分支在解析电路中支持 `qml.DepolarizingChannel(p, wires=wire)`
+和 `qml.AmplitudeDamping(p, wires=wire)`。概率须为 `[0, 1]` 内的固定实数。
+原生 Exact 和 LocalTruncated 可对这类电路的旋转参数求导。通道概率不可训练，
+含通道的电路不支持 ApproximateRewind。
+
 可运行 [VQE 示例](examples/vqe.py) 查看如何使用 parameter-shift 优化电路。
 
 ## 软件栈与参考资料
