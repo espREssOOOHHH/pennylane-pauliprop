@@ -1062,3 +1062,125 @@ TEMPLATE_TEST_CASE("Candidate workers cancel the same output word across the fir
         }
     }
 }
+
+namespace {
+
+struct ChannelMapCase {
+    NoiseChannel channel;
+    Scalar probability;
+    std::array<Scalar, 4> diagonal;
+    Scalar identity_shift;
+};
+
+void require_channel_image(const ChannelMapCase& fixture, std::size_t factor) {
+    constexpr std::array factors{"YI", "YX", "YY", "YZ"};
+    const Circuit circuit{
+        2,
+        BasisState::zero(2),
+        {SingleWireChannel{1, fixture.channel, fixture.probability}},
+    };
+    const auto result = propagate(circuit, Observable{term(factors.at(factor), 1.0)});
+    const auto diagonal = fixture.diagonal.at(factor);
+    const auto shift = factor == 3 ? fixture.identity_shift : 0.0;
+    const auto count =
+        static_cast<std::size_t>(diagonal != 0.0) + static_cast<std::size_t>(shift != 0.0);
+    REQUIRE((result.terms.size() == count));
+    REQUIRE((result.stats.generated_terms == count));
+    REQUIRE((result.stats.merged_terms == 0));
+    REQUIRE((result.stats.discarded_terms == 0));
+    require_term(result, factors.at(factor), diagonal);
+    if (factor != 0) {
+        require_term(result, "YI", shift);
+    }
+}
+
+Observable channel_collision_observable() {
+    constexpr Wire wires = 13;
+    constexpr std::size_t spectators = 2048;
+    Observable observable;
+    observable.reserve(2U * spectators);
+    for (std::size_t mask = 0; mask < spectators; ++mask) {
+        Word word{wires};
+        for (Wire wire = 0; wire < 11; ++wire) {
+            if ((mask & (1U << wire)) != 0U) {
+                word.set(wire, Pauli::Z);
+            }
+        }
+        observable.push_back({word, -0.25});
+        word.set(12, Pauli::Z);
+        observable.push_back({word, 1.0});
+    }
+    return observable;
+}
+
+} // namespace
+
+TEST_CASE("Fixed channels map every local Pauli and preserve the spectator", "[T37]") {
+    using enum NoiseChannel;
+    const std::array fixtures{
+        ChannelMapCase{Depolarizing, 0.0, {1.0, 1.0, 1.0, 1.0}, 0.0},
+        ChannelMapCase{Depolarizing, 0.25, {1.0, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0}, 0.0},
+        ChannelMapCase{Depolarizing, 0.75, {1.0, 0.0, 0.0, 0.0}, 0.0},
+        ChannelMapCase{Depolarizing, 1.0, {1.0, -1.0 / 3.0, -1.0 / 3.0, -1.0 / 3.0}, 0.0},
+        ChannelMapCase{AmplitudeDamping, 0.0, {1.0, 1.0, 1.0, 1.0}, 0.0},
+        ChannelMapCase{
+            AmplitudeDamping,
+            0.25,
+            {1.0, 0.8660254037844386, 0.8660254037844386, 0.75},
+            0.25,
+        },
+        ChannelMapCase{AmplitudeDamping, 0.75, {1.0, 0.5, 0.5, 0.25}, 0.75},
+        ChannelMapCase{AmplitudeDamping, 1.0, {1.0, 0.0, 0.0, 0.0}, 1.0},
+    };
+    for (const auto& fixture : fixtures) {
+        for (std::size_t factor = 0; factor < fixture.diagonal.size(); ++factor) {
+            CAPTURE(fixture.channel, fixture.probability, factor);
+            require_channel_image(fixture, factor);
+        }
+    }
+}
+
+TEMPLATE_TEST_CASE("Damping keeps terms at both truncation thresholds", "[T37][T39]",
+                   HashPauliSum<Word>, SortedPauliSum<Word>) {
+    const Circuit circuit{
+        2,
+        BasisState::zero(2),
+        {SingleWireChannel{1, NoiseChannel::AmplitudeDamping, 0.25}},
+    };
+    PropagationOptions options;
+    options.min_abs_coeff = 0.125;
+    options.max_weight = 1;
+    const auto result = propagate<TestType>(circuit, Observable{term("ZZ", 0.5)}, options);
+    require_term(result, "ZI", 0.125);
+    REQUIRE((result.stats.generated_terms == 2));
+    REQUIRE((result.stats.discarded_terms == 1));
+    REQUIRE((result.stats.discarded_l1 == 0.375));
+    REQUIRE((result.stats.discarded_l2_squared == 0.140625));
+    const Observable collision{term("ZZ", 0.25), term("ZI", 0.0625)};
+    const auto merged = propagate<TestType>(circuit, collision, options);
+    require_term(merged, "ZI", 0.125);
+    REQUIRE((merged.stats.merged_terms == 1));
+}
+
+TEMPLATE_TEST_CASE("Channel-generated collisions preserve counts across candidate workers",
+                   "[T37][T39]", HashPauliSum<Word>, SortedPauliSum<Word>) {
+    const Circuit circuit{
+        13,
+        BasisState::zero(13),
+        {SingleWireChannel{12, NoiseChannel::AmplitudeDamping, 0.25}},
+    };
+    const auto observable = channel_collision_observable();
+    PropagationOptions options;
+    options.min_abs_coeff = 0.8;
+    options.max_terms = 6144;
+    const auto serial = propagate<TestType>(circuit, observable, options);
+    REQUIRE(serial.terms.empty());
+    REQUIRE((propagation_statistics(serial.stats) ==
+             std::tuple{1536.0, 1152.0, 4096, 6144, 4096, 2048}));
+    for (const std::size_t threads : {1, 2, 4, 8}) {
+        CAPTURE(threads);
+        require_candidate_result<TestType>(circuit, observable, options, serial, threads);
+    }
+    options.max_terms = 6143;
+    REQUIRE_THROWS_AS(propagate<TestType>(circuit, observable, options), ResourceLimitError);
+}

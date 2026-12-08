@@ -75,9 +75,11 @@ Select the sorted forward backend with `storage="sorted"` and enable parallel ex
 
 The M7 development branch supports `qml.DepolarizingChannel(p, wires=wire)`
 and `qml.AmplitudeDamping(p, wires=wire)` in analytic circuits. Use a fixed real
-probability in `[0, 1]`. Native Exact and LocalTruncated gradients differentiate
+scalar probability in `[0, 1]`. Native Exact and LocalTruncated gradients differentiate
 rotation parameters in these circuits. Channel probabilities cannot be trained,
 and ApproximateRewind is unavailable for circuits containing a channel.
+PennyLane's QNode and `qml.execute` check the trainable slots of every original
+tape before differentiation. Direct `Device.execute` evaluates forward values.
 
 See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
 

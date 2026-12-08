@@ -22,6 +22,13 @@ Z→I 的非对角贡献。该计算无需逆信道。Rewind 的逆向重建要�
 通用 Kraus 或多线 PTM 需要独立定义稀疏表示、校验及资源计量。
 可训练概率还需要对通道映射本身求导，并定义振幅阻尼在概率 1 的导数边界。
 
+PennyLane 0.45.1 只用首条 tape 解析执行配置。对 parameter-shift 和
+finite-diff，通过其公开 `expand_transform` 接口在各原始 tape 进入上游
+梯度展开前检查可训练槽位。设备内层预处理会再次接收移位 tape，其槽位
+默认值可能与原始 tape 不同，因此直接 `Device.execute` 仅执行前向校验。
+设备选择 ApproximateRewind 时拒绝含通道的求导请求，避免 `best` 经由
+PennyLane 的方法解析静默降级到 parameter-shift。
+
 ## 验收
 
 在小规模纠缠电路中与 `default.mixed` 对照前向，梯度与其 backprop 对照。

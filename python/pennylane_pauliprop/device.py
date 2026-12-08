@@ -125,15 +125,31 @@ class PauliPropagationDevice(Device):
         self.max_gradient_terms = max_gradient_terms
         self.storage = storage
         self.threads = threads
+        self._validated_transforms = {
+            method: self._with_original_tape_validation(method)
+            for method in (qml.gradients.param_shift, qml.gradients.finite_diff)
+        }
+
+    def _with_original_tape_validation(self, method):
+        def expand(tape, *args, **kwargs):
+            self._validate_tape(tape, differentiated=True)
+            return method.expand_transform(tape, *args, **kwargs)
+
+        # Transform differentiation runs device preprocessing inside the ML
+        # boundary, also on shifted tapes. Validate before the outer expansion.
+        return qml.transform(
+            method.tape_transform,
+            expand_transform=expand,
+            classical_cotransform=method.classical_cotransform,
+            final_transform=method.is_final_transform,
+        )
 
     def setup_execution_config(self, config=None, circuit=None):
         """Select native first derivatives or leave explicit transforms to PennyLane."""
         self._validate_config(config)
         if circuit is not None:
             method = config.gradient_method if config is not None else None
-            self._validate_tape(
-                circuit, differentiated=method is not None, native=method in ("device", "best")
-            )
+            self._validate_tape(circuit, differentiated=method is not None)
         if config is not None and config.gradient_method in ("device", "best"):
             return replace(
                 config,
@@ -141,6 +157,10 @@ class PauliPropagationDevice(Device):
                 use_device_gradient=True,
                 use_device_jacobian_product=bool(config.use_device_jacobian_product),
                 grad_on_execution=bool(config.grad_on_execution),
+            )
+        if config is not None and config.gradient_method in self._validated_transforms:
+            config = replace(
+                config, gradient_method=self._validated_transforms[config.gradient_method]
             )
         return super().setup_execution_config(config, circuit)
 
@@ -156,6 +176,10 @@ class PauliPropagationDevice(Device):
         if config.derivative_order != 1:
             raise ValueError("Only first-order derivatives are supported")
         method = config.gradient_method
+        for original, validated in self._validated_transforms.items():
+            if method is validated:
+                method = original
+                break
         if method is not None and config.mcm_config.mcm_method not in (None, "deferred"):
             raise ValueError("Mid-circuit measurement methods are unsupported")
         if method == "device" or (method == "best" and not self._lossy):
@@ -198,7 +222,7 @@ class PauliPropagationDevice(Device):
                 " unless diff_method='device' with approximate gradient semantics"
             )
 
-    def _validate_tape(self, tape, *, differentiated=False, native=False):
+    def _validate_tape(self, tape, *, differentiated=False):
         if tape.shots:
             raise ValueError("Finite shots are not supported")
         if self.wires is not None:
@@ -218,7 +242,7 @@ class PauliPropagationDevice(Device):
             if base.name in _NOISE_CHANNELS:
                 if operation.name != base.name:
                     raise ValueError(f"Unsupported operation: {operation.name}")
-                if native and self.gradient_semantics == "approximate_rewind":
+                if differentiated and self.gradient_semantics == "approximate_rewind":
                     raise ValueError("Approximate Rewind does not support noise channels")
         for measurement in tape.measurements:
             if not isinstance(measurement, qml.measurements.ExpectationMP):
@@ -249,7 +273,7 @@ class PauliPropagationDevice(Device):
         try:
             self._validate_config(config)
             if circuit is not None:
-                self._validate_tape(circuit, differentiated=True, native=True)
+                self._validate_tape(circuit, differentiated=True)
         except ValueError:
             return False
         return True
@@ -264,7 +288,7 @@ class PauliPropagationDevice(Device):
 
     @qml.transform
     def _lower_native(tape, device):
-        device._validate_tape(tape, differentiated=True, native=True)
+        device._validate_tape(tape, differentiated=True)
         operations = []
         trainable = []
         original_index = 0
@@ -293,7 +317,7 @@ class PauliPropagationDevice(Device):
         ), lambda results: results[0]
 
     def preprocess_transforms(self, execution_config=None):
-        """Lower differentiable operations before PennyLane captures the classical Jacobian."""
+        """Lower native rotation parameters before PennyLane captures the classical Jacobian."""
         program = CompilePipeline()
         if execution_config is not None and execution_config.gradient_method == "device":
             program.add_transform(type(self)._lower_native, device=self)
@@ -348,7 +372,7 @@ class PauliPropagationDevice(Device):
             raise ValueError("Finite shots are not supported")
         if tape.batch_size is not None:
             raise ValueError("Broadcasted tapes must pass through device preprocessing")
-        self._validate_tape(tape, differentiated=differentiated, native=differentiated)
+        self._validate_tape(tape, differentiated=differentiated)
         wires = list(self.wires) if self.wires is not None else list(tape.wires)
         if not wires:
             raise ValueError("At least one wire is required")
@@ -482,7 +506,7 @@ class PauliPropagationDevice(Device):
                     break
 
     def execute(self, circuits, execution_config=None):
-        """Execute an analytic batch, preserving independent observable truncation."""
+        """Evaluate primal tapes from preprocessing or a direct forward-only call."""
         self._validate_config(execution_config)
         single = isinstance(circuits, qml.tape.QuantumScript)
         tapes = (circuits,) if single else tuple(circuits)

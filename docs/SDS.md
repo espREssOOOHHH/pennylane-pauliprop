@@ -218,16 +218,17 @@ PauliRotation 分支最多产生两项；Clifford 为带符号的置换，一项
 
 ### 6.2 门支持表
 
-| P0 原生 | P0 经 PennyLane 分解 | P1/P2 或拒绝 |
+| 原生 | 经 PennyLane 分解 | 后续范围或显式拒绝 |
 |---|---|---|
 | X,Y,Z,H,S,S†,CNOT,CY,CZ,SWAP | Rot,U1/U2/U3,PhaseShift | 任意 QubitUnitary（P1 小规模 PTM） |
 | RX,RY,RZ,PauliRot,MultiRZ,IsingXX/YY/ZZ | CRX/CRY/CRZ、Toffoli、CSWAP（支持分解时） | 任意不可合法分解门 |
-| Identity,GlobalPhase,T,T†,SX,SX†（固定角/Clifford） | Adjoint、Controlled 的受支持分解 | 固定概率 DepolarizingChannel、AmplitudeDamping（M7）；其他噪声、Reset、MCM 显式拒绝 |
+| Identity,GlobalPhase,T,T†,SX,SX†（固定角/Clifford） | Adjoint、Controlled 的受支持分解 | Reset、MCM 显式拒绝 |
+| 固定概率 DepolarizingChannel、AmplitudeDamping（M7） | — | 其他噪声通道显式拒绝 |
 
 固定概率通道采用对应 Kraus 算子的 Heisenberg 对偶映射，只修改目标 wire
 的局部 Pauli 因子。两类通道均保持 I。退极化对 X/Y/Z 乘以 `1 - 4p/3`。
 振幅阻尼对 X/Y 乘以 `sqrt(1 - p)`，将 Z 映射为 `(1 - p)Z + pI`。
-概率必须为 [0, 1] 内的有限实标量；每个通道占一个 Apply → Merge →
+概率必须为 [0, 1] 内的有限实标量，通道概率不广播；每个通道占一个 Apply → Merge →
 Truncate 步骤，含概率为零的通道。零系数分支不计入候选，恒等分支保留
 其他 wire 的因子。Hash 和 Sorted 均在候选分配前执行 `max_terms` 检查。
 设计取舍见 [M7 噪声 ADR](adr/2026-12-08_m7-single-wire-noise.md)。
@@ -409,7 +410,13 @@ validate_shots / mcm / wires
 
 Observable 使用 PennyLane Pauli representation，允许实系数 PauliWord、Sum、Prod、SProd、Hamiltonian；拒绝 `pauli_rep=None` 或无法安全转换的 observable，拒绝可训练系数。Hadamard 若能转换为固定实系数 X/Z 组合可支持。每个测量的 PauliSum 先 canonicalize 再传播。近似模式不自动将多个测量合并或先拆 Hamiltonian 再分别传播；两者会改变截断程序。
 
-M3 在配置阶段验证框架传入的原始 tape，在序列化阶段再次检查输入并进行数值 lowering。PennyLane 0.45.1 的 `qml.execute` 配置钩子只收到批次首个 tape；低层微分调用者须对每个原始 tape 调用 `setup_execution_config(config, tape)`，并在 `trainable_params` 中只声明实际需要微分的参数。手动调用梯度 transform 也遵循此前置检查。纯前向执行允许普通数值 observable 系数。有限差分仅支持 `n=1`，并允许更高精度的 `approx_order`；有损 opt-in 必须为布尔值。
+PennyLane 0.45.1 的 `qml.execute` 配置钩子只收到批次首个 tape。
+原生梯度在 lowering 前校验每条原始 tape。parameter-shift 和 finite-diff 在各自的
+外层梯度展开前校验每条原始 tape，保留 PennyLane 自身的展开与梯度规则。
+直接调用 `Device.execute` 只计算前向值，接受已数值化的 tape，不按原始
+可训练槽位解释梯度配置。手动运行 PennyLane 梯度 transform 的调用方须先对
+每条原始 tape 调用 `setup_execution_config(config, tape)` 并明确 `trainable_params`。
+有限差分仅支持 `n=1`，允许更高精度的 `approx_order`；有损 opt-in 必须为布尔值。
 
 PauliRot、MultiRZ 和 IsingXX/YY/ZZ 各映射为一个原生传播步骤。U1/U2/U3 使用受限分解。Python 的 `max_input_contributions` 逐测量限制 PennyLane 已生成的 PauliSentence 条目数，不约束源表达式构造或总内存。Tracker 的 `executions` 和 `simulations` 均以 tape 计数；`native_propagations` 以测量计数，`native_gate_count` 为每次 tape 序列化的门数，`resources` 描述进入设备的逻辑 tape。
 
@@ -498,7 +505,7 @@ CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module
 
 ## 11. 测试计划与验收矩阵
 
-数值对照 `default.qubit` / 独立 dense matrices（小规模），Julia v0.9.2（同 gate、角度、截断、初态），噪声后续对照 `default.mixed`。随机测试固定 seed，保存失败 fixture。FP64 初始容差：小型无损电路 expectation atol=1e-10, rtol=1e-9；解析梯度 atol=1e-9, rtol=1e-8。深电路按误差累积与规模重新评审，不自动放宽测试；有限差分用独立 h sweep（如 1e-3…1e-7），不以单个 h 作为精确 oracle。
+数值对照 `default.qubit` / 独立 dense matrices（小规模），Julia v0.9.2（同 gate、角度、截断、初态），固定噪声对照 `default.mixed` 及解析端点。随机测试固定 seed，保存失败 fixture。FP64 初始容差：小型无损电路 expectation atol=1e-10, rtol=1e-9；解析梯度 atol=1e-9, rtol=1e-8。深电路按误差累积与规模重新评审，不自动放宽测试；有限差分用独立 h sweep（如 1e-3…1e-7），不以单个 h 作为精确 oracle。
 
 | ID | 测试 / 验收条件 |
 |---|---|

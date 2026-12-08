@@ -12,7 +12,7 @@
 | M4 | 已通过本地与远端验收并合入 develop | T21–T31，原生一阶微分及 Julia Rewind 数值对照 |
 | M5 | 已完成最终复审整改 | T32–T34。原生工作区预算、全路径字宽派发、固定顺序并行 VJP、tape 与候选块并行及可复现基准已就绪 |
 | M6 | 已完成发布候选及审查整改 | T35–T36。已实现候选构建、隔离 wheel 检查、许可和双语能力说明。候选矩阵及验收结果见 M6 记录 |
-| M7 | 开发与本地验收完成，待独立审查 | T37–T39。退极化、振幅阻尼、对旋转参数的一阶微分和资源边界 |
+| M7 | 独立审查整改完成 | T37–T39。退极化、振幅阻尼、对旋转参数的一阶微分和资源边界 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
 
@@ -243,3 +243,27 @@ VJP。Hash 与 Sorted 均通过。开发环境为 424 项 pytest 通过、9 项�
 复用生产代码相同的隔离 wheel 环境通过全部 433 项 pytest。
 原生代码提交 `f72c3ff` 的 [远端 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48016311006)
 已通过 Linux、macOS 质量检查及 Linux ASan/UBSan。
+
+## M7 独立审查整改（2026-12-08）
+
+对照 `eb0f9cb` 到送审版本 `deabe7c` 的 Git 差异。用真实 PennyLane
+0.45.1 复现 M7-01，原始批次第二条 tape 的振幅阻尼与退极化概率分别返回
+约 2 和 4/3 的导数。原生梯度沿用 lowering 校验，显式梯度 transform
+在上游展开前校验每条原始 tape。固定概率批次保留原有梯度行为。
+
+| 审查项 | 整改及测试位置 |
+|---|---|
+| M7-01、06 / T39 | `tests/test_device_noise.py` 覆盖真实 QNode 和 `qml.execute` 的 tape 顺序、线程与四种求导方法，校验真实 nanobind 的坏 wire、概率、槽位和空测量组合。直接 `Device.execute` 仅做前向。配置 Rewind 的含噪声求导明确失败，含 `best`。 |
+| M7-02 / T37 | `cpp/tests/test_propagation.cpp` 持久化 32 项通道 Pauli 映射。Python 使用不同字宽上的相干态与跨 limb Bell 态验证完全阻尼，内点使用 `default.mixed`。 |
+| M7-03、04 / T38 | 结构零传播、非幺正分支的精确相消、权重截断的非零梯度、五个步长的固定掩码差分。独立多测量 Exact Jacobian、JVP、VJP 对照 `default.mixed`，并验收 LocalTruncated 多测量及联合执行。 |
+| M7-05 / T37、T39 | C++ 覆盖系数/权重阈值相等、通道候选跨块相消和 `max_terms`。Python 覆盖两种前向后端及原生梯度入口的工作区边界，与同一 Device 的并行失败后重试。 |
+| M7-07 | SDS、ADR 和双语 README 同步通道范围、标量概率及原始 tape 的验证契约。 |
+
+本地验收对象为 `deabe7c` 加本节整改工作区。macOS 27.2.1 arm64、
+Homebrew LLVM 23.1.6、CPython 3.13.18、PennyLane 0.45.1 下，
+`./scripts/check.sh` 通过 65 项 CTest、520 项 pytest（11 项可选接口跳过）、
+静态检查、Julia fixture、VQE 和 Release benchmark 冒烟。
+Apple Clang 21.0.0 下 `./scripts/check-core.sh core-test-sanitized core-test-tsan`
+分别通过 65 项 CTest，无 ASan/UBSan 或 TSan 报告。从本轮 sdist 构建的
+macOS arm64 Release wheel 通过插件冒烟和全部 531 项 pytest，覆盖 Torch 2.15.0
+及非 JIT JAX/JAXlib 0.7.1。远端结果以合入 `develop` 的同一提交对应的 CI 为准。
