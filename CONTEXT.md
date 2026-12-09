@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-09（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M7 已合入 `develop`（`5cfae84`）。M8 在 `feature/20261209-m8-probabilities` 开发，沿用 `0.0.2` 开发版本。
+更新：2026-12-09（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M7 和 M8 已合入 `develop`，M8 整改基线为 `2ba1995`。SDS 更新为 `0.2.0-draft`，软件发布目标仍为 v0.0.2。
 
 ## 阶段与待验收
 
@@ -13,7 +13,10 @@
 | M5 | 已完成最终复审整改 | T32–T34。原生工作区预算、全路径字宽派发、固定顺序并行 VJP、tape 与候选块并行及可复现基准已就绪 |
 | M6 | 已完成发布候选及审查整改 | T35–T36。已实现候选构建、隔离 wheel 检查、许可和双语能力说明。候选矩阵及验收结果见 M6 记录 |
 | M7 | 独立审查整改完成 | T37–T39。退极化、振幅阻尼、对旋转参数的一阶微分和资源边界 |
-| M8 | 测量开发完成 | T40–T44。1–8 wire 计算基概率及一阶梯度；固定系数 Pauli 和的解析方差 |
+| M8 | 审查整改完成并合入 develop | T40–T44。1–8 wire 计算基概率及一阶梯度；固定系数 Pauli 和的解析方差 |
+| v0.0.2 | 待发布验收 | 按 SDS §13.1 执行 R02-01–R02-08，先补发布说明、代表性 wheel 回归和 M7/M8 冒烟 |
+| M9 | 待开发 | 先做 BitFlip、PhaseFlip（M9a），再做 PhaseDamping（M9b），按 T45–T49 验收 |
+| M10–M11 | 条件立项 | M10 先做 Cached Reverse profiling；M11 需要具体双线噪声用例 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
 

@@ -5,9 +5,9 @@
 | 文档属性 | 值 |
 |---|---|
 | 文档编号 | PP-SDS-001 |
-| 版本 | 0.1.7-draft |
-| 日期 | 2026-12-08 |
-| 软件版本 | 0.0.2 |
+| 版本 | 0.2.0-draft |
+| 日期 | 2026-12-09 |
+| 本轮软件发布目标 | v0.0.2（M0–M8） |
 | 项目暂定名 | `pennylane-pauliprop` |
 | C++ 核心库 | `libpauliprop` |
 | Device 名称 | `pauliprop.cpu` |
@@ -15,7 +15,7 @@
 | PennyLane 兼容基线 | 0.45.1 |
 | 最低 C++ 标准 | C++20 |
 
-> 本文为工程设计契约，不是已实现的软件说明。MUST/必须表示验收要求，SHOULD/应表示推荐设计，MAY/可表示可选扩展。P0 为 v0.1 正式验收范围，P1 为下一阶段，P2 为探索或远期。接口草图用于描述语义；实际实现与验证状态见 [CONTEXT.md](../CONTEXT.md)。重要设计修订记录在 [adr/](adr/)。本文件是唯一维护中的 SDS。
+> 本文为工程设计契约，不是已实现的软件说明。MUST/必须表示验收要求，SHOULD/应表示推荐设计，MAY/可表示可选扩展。P0/P1/P2 表示工程优先级，v0.0.2 的强制验收范围由 §13.1 定义。接口草图用于描述语义；实际实现与验证状态见 [CONTEXT.md](../CONTEXT.md)。重要设计修订记录在 [adr/](adr/)。本文件是唯一维护中的 SDS。
 
 ## 1. 目标、范围与成功标准
 
@@ -41,9 +41,19 @@
 | FR-10 | 多 observable、共享参数、梯度返回结构及 Autograd/JAX/Torch 接入测试 | P0 | T29–T31 |
 | FR-11 | CPU 多线程、工作区复用与稳态性能测试 | P0 | T32–T34 |
 | FR-12 | 安装包、CI、用户文档、许可证与来源记录 | P0 | T35–T36 |
-| FR-13 | 非幺正 PTM/noise channel 及其 Forward/Cached Reverse 梯度 | P1 | T37–T39（固定概率单线通道） |
-| FR-14 | 小规模 probs/var、FP32、checkpointing、sharded storage | P1 | T40–T44（解析计算基概率、概率一阶梯度、Pauli 和方差）；其余待扩展 |
+| FR-13a | 固定概率退极化、振幅阻尼及旋转参数的一阶梯度 | P1，v0.0.2 必测 | T37–T39 |
+| FR-13b | 新增固定概率单线通道及旋转参数的一阶梯度 | P1，M9 | T45–T49 |
+| FR-13c | 有实际用例的固定双线稀疏 PTM | P1，M11 条件立项 | T55–T58（预留） |
+| FR-13d | 任意 Kraus/PTM、可训练通道及任意 QubitUnitary | P2 | 独立设计与验收 |
+| FR-14a | 小规模计算基概率及其一阶梯度、固定系数 Pauli 和方差 | P1，v0.0.2 必测 | T40–T44 |
+| FR-14b | Cached Reverse checkpoint/recompute | P1，M10 条件实施 | T50–T54 |
+| FR-14c | FP32 或混合精度 | P2 | 独立精度契约及 benchmark |
+| FR-14d | 分片存储及共享传播 | P2 | 由 profiling 决定 |
 | FR-15 | GPU、Monte Carlo、symbolic surrogate、梯度感知截断、高阶导数 | P2 | 独立提案 |
+
+FR-13 与 FR-14 保留为父级追踪 ID，现有 T01–T44 的编号和验收含义沿用。
+v0.0.2 必须通过 T01–T44。M9 及后续扩展独立推进，默认 FP64、单线程、无损，
+保留公开 API、测量返回形状、资源异常及 Exact/Local/Rewind 的梯度契约。
 
 ### 1.3 非目标
 
@@ -220,10 +230,10 @@ PauliRotation 分支最多产生两项；Clifford 为带符号的置换，一项
 
 | 原生 | 经 PennyLane 分解 | 后续范围或显式拒绝 |
 |---|---|---|
-| X,Y,Z,H,S,S†,CNOT,CY,CZ,SWAP | Rot,U1/U2/U3,PhaseShift | 任意 QubitUnitary（P1 小规模 PTM） |
+| X,Y,Z,H,S,S†,CNOT,CY,CZ,SWAP | Rot,U1/U2/U3,PhaseShift | 任意 QubitUnitary（FR-13d） |
 | RX,RY,RZ,PauliRot,MultiRZ,IsingXX/YY/ZZ | CRX/CRY/CRZ、Toffoli、CSWAP（支持分解时） | 任意不可合法分解门 |
 | Identity,GlobalPhase,T,T†,SX,SX†（固定角/Clifford） | Adjoint、Controlled 的受支持分解 | Reset、MCM 显式拒绝 |
-| 固定概率 DepolarizingChannel、AmplitudeDamping（M7） | — | 其他噪声通道显式拒绝 |
+| 固定概率 DepolarizingChannel、AmplitudeDamping（M7） | — | 新增白名单通道见 §13.2；未列入当前版本的通道显式拒绝 |
 
 固定概率通道采用对应 Kraus 算子的 Heisenberg 对偶映射，只修改目标 wire
 的局部 Pauli 因子。两类通道均保持 I。退极化对 X/Y/Z 乘以 `1 - 4p/3`。
@@ -522,7 +532,24 @@ pennylane-pauliprop/
 └── .github/workflows/
 ```
 
-CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module）、`pauliprop_tests`、`pauliprop_bench`。构建开关：`PAULIPROP_BUILD_PYTHON`, `PAULIPROP_BUILD_TESTS`, `PAULIPROP_ENABLE_OPENMP`, `PAULIPROP_ENABLE_SANITIZERS`；M2 基础 benchmark 目标 `pauliprop_bench` 由 `PAULIPROP_BUILD_BENCHMARKS` 控制。Catch2、Google Benchmark 仅为开发依赖；第三方依赖锁定版本并记录许可。Python 版本及平台矩阵在 M0 根据 PennyLane 和 nanobind 实际支持确定，目标为 Linux x86_64/macOS arm64，Windows 与其他架构至少完成可行性检查，未通过 CI 的平台不得标为支持。默认 wheel 不要求 Julia 或网络下载运行时；安装后在干净环境验证 import 和插件发现。
+CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module）、`pauliprop_tests`、`pauliprop_bench`。构建开关：`PAULIPROP_BUILD_PYTHON`, `PAULIPROP_BUILD_TESTS`, `PAULIPROP_ENABLE_OPENMP`, `PAULIPROP_ENABLE_SANITIZERS`；M2 基础 benchmark 目标 `pauliprop_bench` 由 `PAULIPROP_BUILD_BENCHMARKS` 控制。Catch2、Google Benchmark 仅为开发依赖；第三方依赖锁定版本并记录许可。平台支持和验证职责见 §10.1。默认 wheel 不要求 Julia 或网络下载运行时；安装后在干净环境验证 import 和插件发现。
+
+### 10.1 平台支持与验证职责
+
+| 等级 | 环境 | 验证职责 |
+|---|---|---|
+| S1 正式分发 | manylinux_2_28 x86_64、macosx_15_0_arm64 | 每个平台的 CPython 3.12、3.13、3.14 均从同一 sdist 构建并 repair，隔离安装六个实际 wheel，检查精确平台标签、动态库和原生设备执行。完整回归抽样见 R02-05 |
+| S2 开发与复现 | macOS arm64、Ubuntu 24.04 WSL2 x86_64 | macOS 主线开发，WSL2 独立 Linux 源码构建、隔离 wheel 冒烟、缺陷复现和同机性能回归。WSL2 结果归入 Linux 本地证据 |
+| S3 原生可行性 | Windows x64、Linux aarch64、Intel macOS | 原生 CPython 3.13 构建与隔离安装，验证扩展加载、QNode 及异常行为；当前候选工作流要求三项通过，正式候选只收录 S1 wheel |
+| S4 未验证 | 其他平台或组合 | 兼容性由独立验证与 ADR 决定 |
+
+合并验证由 GitHub 托管 CI 执行。Linux x86_64 和 macOS arm64 运行质量门禁，
+Linux 运行 ASan/UBSan，并发改动在支持环境补 TSan。WSL2 本地运行
+`source scripts/dev-env.sh && ./scripts/check.sh`，并按变更风险执行
+`./scripts/check-core.sh core-test-sanitized` 或 TSan。WSL2 的本地 wheel
+与基准是补充证据，官方 manylinux wheel 和原生 Windows 各按自己的矩阵验收。
+实际测试结果和分支保护状态记录在 [CONTEXT.md](../CONTEXT.md)。
+S3 升级为 S1 时须用 ADR 明确最低 OS、ABI、支持的 Python 版本及候选校验规则。
 
 ## 11. 测试计划与验收矩阵
 
@@ -575,6 +602,25 @@ CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module
 | T43 | 概率 Jacobian、JVP、VJP 与独立 oracle 对照；混合测量、联合执行及空槽位 |
 | T44 | 小规模 Pauli 和方差与 default.qubit/default.mixed 对照；恒等偏置、混合结果、有限项数及资源边界 |
 
+以下为后续里程碑验收，M10 实现项和 M11 预留项按 §13 的立项条件启用。
+
+| ID | 测试 / 验收条件 |
+|---|---|
+| T45 | M9 各通道的 I/X/Y/Z 独立 Kraus 或解析 oracle，覆盖 p=0、0.25、0.5、1、系数为零与符号翻转，覆盖 63/64、127/128、255/256 跨 limb 及 Hash/Sorted 一致性 |
+| T46 | 真实 noisy QNode 验证通道两侧旋转参数非退化的 Exact Jacobian/JVP/VJP、结构零保留、联合执行及转置恒等式；Local 对实际截断用独立固定掩码及 h sweep 检验 |
+| T47 | 非有限/越界/非标量概率、训练概率、非法 wire/slot 与异构 batch 拒绝，所有现有梯度入口一致；零概率通道仍触发截断，Rewind 拒绝 |
+| T48 | 带新增噪声的反序 wire 概率、期望和方差混合输出，固定/动态 wire、跨 limb、独立测量掩码、候选相消、PMR 边界及同设备失败后重试 |
+| T49 | 旧通道逐门日程及 T01–T44 回归，Linux/macOS 质量门禁与 Linux sanitizer 通过，记录旧、新通道 Release 单线程和四线程性能 |
+| T50 | checkpoint 间隔 1/2/4/大于门数，空/单门和不整除分段、no-op、共享槽位、结构零与多字宽；Exact 梯度对照 full trace 和独立 oracle |
+| T51 | Local replay 的实际系数/weight/组合截断、等于阈值、相消和非幺正 Z→I；独立验证每个测量的掩码、结构支持与边界诊断 |
+| T52 | checkpoint 与 replay 的 PMR/词条预算临界点、并行窗口、1/2/4/8 线程、异常清理与重试；运行 ASan/UBSan 和受支持的 TSan |
+| T53 | 实际 QNode 的原生单独和联合 API、标量与概率混合结构、空槽位、异构 batch 和框架回归；JVP 保持 Forward AD，检查配置拒绝规则及 Tracker |
+| T54 | full trace 与 checkpoint 深度、宽度、参数和测量数扫描，覆盖无噪 Exact 和含噪 Local，保存 time/RSS/PMR peak/误差/重算步数及 OOM、超时 |
+| T55 | 固定双线通道的 16 个局部 Pauli 完整映射，与独立 Kraus oracle 对照，覆盖 p=0、0.5、1、非对称词、wire 顺序、跨 limb |
+| T56 | 双线噪声纠缠电路的 Exact/Local 梯度、结构零、固定掩码及多测量 JVP/VJP，与独立 dense 或 `default.mixed` 对照 |
+| T57 | 非法或重复 wire、非法或可训练概率、Rewind、未知通道拒绝；检查零概率日程、资源上限、失败后重试及混合测量回归 |
+| T58 | 用实际目标电路记录误差、时间、RSS、PMR 及候选数；既有 T 用例全回归，Linux/macOS 门禁及公共接口 ADR 齐备 |
+
 额外关键 fixture：`RY(θ)|0⟩` 的 Z 期望值 cosθ、梯度 -sinθ；`RX(θ)|0⟩` 的 Y 期望值 -sinθ；Bell state XX=1、YY=-1、ZZ=1；共享变量 `RY(x); RY(x)` 的 Z 梯度 -2sin(2x)。测试近似 VJP 不误用合并 observable。有限差分对照固定 mask 时，应同时确保 ±h 两侧 mask 相同，否则此测试不能证明 local gradient 错误。
 
 ## 12. Benchmark 与性能验收
@@ -594,6 +640,11 @@ CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module
 
 P0 性能验收：至少完成单线程和多线程报告；C++ 核心与 Python overhead 分开；记录与 Julia 对比，不预设固定 speedup。正式性能 KPI 在 M2 测出基线后制定，避免虚构目标值。P1 可要求代表性 workload 有确定、可复现的改进且数值精度不退化。
 
+macOS arm64 与 WSL2 Linux x86_64 各自做新旧提交的同机配对。记录 OS、CPU/vCPU、
+内存、WSL2 资源限额与 swap、编译器和并行设置。M9 之后的性能验收使用
+Release 构建、至少两次预热和五个稳态样本，报告中位数与 MAD，并区分
+RSS 和原生 PMR 峰值。共享 CI runner 做性能冒烟，性能结论使用受控主机的数据。
+
 ## 13. 实施里程碑与 Definition of Done
 
 | 里程碑 | 产物 | 退出标准 | 粗略单人工作量 |
@@ -608,10 +659,88 @@ P0 性能验收：至少完成单线程和多线程报告；C++ 核心与 Python
 | M6 | 发布候选、轮子、文档、许可与测试矩阵 | T35–T36；全部 P0 验收；已知限制公开 | 1–2 周 |
 | M7 | 固定概率单线退极化与振幅阻尼的解析传播和一阶梯度 | T37–T39；default.mixed 对照；候选数及截断契约一致 | 待估计 |
 | M8 | 小规模计算基概率及其一阶梯度、解析 Pauli 和方差 | T40–T44；保持精确传播、wire 顺序和资源计量契约 | 待估计 |
+| M9 | 固定概率单线噪声扩展 | T45–T49，保留 T01–T44；拆成 M9a、M9b | 待估计 |
+| M10 | Cached Reverse profiling；有依据时实现 checkpoint/recompute | 先定位瓶颈，满足实施条件后执行 T50–T54 | 取决于 profiling |
+| M11 | 有应用需求时新增固定双线稀疏 PTM | 立项后执行 T55–T58，既有能力全回归 | 取决于需求 |
 
 估计约 3–5 个月量级，取决于并行内核与原生梯度验证；不是承诺排期。M1/M2 可以先将 C++ 作为独立库开发；M3 接口冻结后，M4a/M4b 可在相同传播原语上独立推进。
 
-每个 PR 的 DoD：通过单元与集成测试、增加相应失败/边界 fixture、无新增 sanitizer 错误、公开 API 有文档、性能相关变更附 benchmark、语义变化记录 ADR。发布必须以全部 P0 测试实际执行通过为准；不能因文档列出功能即视为完成。
+每个 PR 的 DoD：通过单元与集成测试、增加相应失败/边界 fixture、无新增 sanitizer 错误、公开 API 有文档、性能相关变更附 benchmark、语义变化记录 ADR。发布必须通过所属版本的实际验收。
+
+### 13.1 v0.0.2 发布验收
+
+v0.0.2 的功能范围为 M0–M8，以 `develop@2ba1995` 为范围基准。确定发布截点后，
+`release/v0.0.2` 只接收稳定化、打包和发布文档。M9 起的功能在独立 feature
+分支推进。最终候选以实际发布提交重跑并归档，检查结果逐项记录。
+
+| ID | 必须通过的条件 |
+|---|---|
+| R02-01 | 发布说明覆盖 M4–M8，版本、tag、README 能力和安装条件一致；关闭已承诺范围内的数值、API 和资源缺陷 |
+| R02-02 | 最终源码修订通过 T01–T44 回归、Linux/macOS quality 与 Linux ASan/UBSan，记录提交、环境和 skip 原因；并发变更按 §10.1 验证 TSan |
+| R02-03 | 六个正式 wheel 全部由同一个 sdist 构建和 repair，干净环境安装实际产物，验证插件、版本、许可、前向及原生梯度，含 M7/M8 冒烟 |
+| R02-04 | 三个 S3 原生可行性 job 全部通过并保留日志；调整阻塞策略须有独立 ADR 和工作流修订 |
+| R02-05 | 正式 manylinux x86_64 cp312 与 macOS arm64 cp313 各跑完整 pytest，从 checkout 之外执行并核对导入来源；至少一个正式 wheel 环境完整覆盖 Autograd、Torch、非 JIT JAX，记录依赖及跳过原因 |
+| R02-06 | 候选只有 1 个 sdist、6 个 wheel、BUILD-INFO 和 SHA256SUMS。下载后复核 SHA-256、wheel 外部/内部标签、元数据与许可，并留存完整 Git SHA、run ID、sdist digest 和 artifact ID |
+| R02-07 | 保留历史 M5 基准及方法，最终候选运行 Release 冒烟和代表性的 noisy expectation/gradient、probs 和 variance 用例，归档原始样本、误差及资源数据 |
+| R02-08 | 核对最终 main/tag 的提交与 BUILD-INFO 一致，归档正式候选、发布说明、已知限制、许可及验证记录，获得发布授权后发布 |
+
+在 [wheel 检查脚本](../scripts/check-wheel.py) 增加代表性用例。
+M7 验证 `X; AmplitudeDamping(0.25); expval(Z) = -0.5`，以及内点固定噪声下
+旋转梯度。M8 验证 `RY(θ)` 的概率及解析一阶导数和返回形状，并验证无门电路的
+`var(1e8 Z + X) = 1` 及方差梯度拒绝。候选完整性沿用
+[候选校验脚本](../scripts/check-release-candidate.py)。
+PyPI 发布、更多正式平台和 M9 新功能均为独立工作。
+
+### 13.2 M9 固定概率单线通道
+
+M9a 增加 PennyLane `BitFlip`、`PhaseFlip`，M9b 增加 `PhaseDamping`。
+实现前核对固定 PennyLane 版本的参数和 Kraus 定义；通道只接受有限实标量
+p∈[0,1]，沿用 M7 的禁止概率广播、训练概率和 Rewind 求导的规则。Exact/Local
+只对旋转参数求一阶导数。所有通道保持 I，并保留其他 wire 的因子。
+
+| 通道 | X 缩放 | Y 缩放 | Z 缩放 | Z→I 系数 |
+|---|---|---|---|---|
+| DepolarizingChannel | 1−4p/3 | 1−4p/3 | 1−4p/3 | 0 |
+| AmplitudeDamping | √(1−p) | √(1−p) | 1−p | p |
+| BitFlip | 1 | 1−2p | 1−2p | 0 |
+| PhaseFlip | 1−2p | 1−2p | 1 | 0 |
+| PhaseDamping | √(1−p) | √(1−p) | 1 | 0 |
+
+内部使用三个独立对角缩放和 Z→I 的有界稀疏表示。Forward AD 对 tangent
+应用相同映射，Cached Reverse 按相同分支权重进行转置累加。零系数映射分支
+不进入候选，零 primal 的结构支持仍按梯度规则保留。每个通道保留独立
+Apply → Merge → Truncate 步骤，并沿用候选、梯度词条和 PMR 硬上限。
+若扩展 §6.3 的期望误差界，须先记录固定 CPTP 映射对 Hermitian 算符范数
+不增的论证与验证；梯度误差仍独立评估。
+
+M9a 需通过两个通道对应的 T45–T49、旧通道及 M8 回归，含真实 noisy QNode、
+双侧非零的 Local 固定掩码梯度、混合测量、跨 limb 和预算重试。M9b 补齐
+PhaseDamping 并跑完整矩阵。Linux/macOS 的 CI、macOS 与 WSL2 本地验证和
+更新后的支持表、README、ADR 均须齐备，方可关闭 M9。
+
+### 13.3 M10 Cached Reverse checkpoint/recompute
+
+M10a 先测 full trace 的深度、支持集、时间及峰值 PMR 曲线，确认保存中间
+trace 是主要可控成本后再进入 M10b。M10b 先在 ADR 预登记无噪 Exact 和
+含噪 Local 的代表性负载及收益门槛。初始建议为每类至少一个预登记负载的
+PMR 峰值降低至少 25%，稳态中位耗时至多为 full trace 的 2.5 倍。这些阈值
+须结合 profiling 确认。未达到收益门槛时保留 full trace。
+
+如立项，默认仍为 full trace，正整数间隔显式开启分段 checkpoint。段边界
+保存 primal 和结构支持，反向逐段重建 trace 并释放。重放必须复用相同的
+精度、门顺序、归约、结构支持和 Local 掩码；每个测量独立重放，VJP 保持
+测量序和并行窗口，JVP 仍使用 Forward AD。逻辑 Tracker 不重复计入 replay，
+重算步数单独统计。存活的 checkpoint、段内 trace 和工作缓冲须纳入适用的
+词条上限和实时 PMR 预算。预算失败显式报错，并通过 T50–T54 验证清理及重试。
+
+### 13.4 M11 固定双线稀疏 PTM
+
+当实际电路需要单线噪声表达不了的双线相关噪声时，记录应用、测量和独立
+oracle 后立项。先选一个固定 CPTP 模型，如相关 XX flip，其中与 XX
+反对易的 Pauli 系数乘以 1−2p。ADR 明确操作名称、局部 Pauli 顺序、
+两个 wire 的映射和候选上限。内部使用有界稀疏映射，沿用旋转梯度、
+门级截断、资源限制及 Rewind 拒绝规则。依赖 M9，若 M10 已交付则补
+checkpoint replay 回归。T55–T58 完成后再开放公共接口。
 
 ## 14. 风险、待决问题与 PoC
 
@@ -640,6 +769,11 @@ PoC 与正式验收按以下里程碑执行；不要求在 M0/M1 提前实现传
 | Rewind 及近似梯度诊断 | M4b | T26–T28；固定 Julia 源码对照 |
 
 可以在更早阶段做独立、限时的可行性实验；实验结果只用于风险判断，须记录于调研文档，不代替对应里程碑验收。Julia 导出工具随 M2/M4 增补逐门截断和梯度字段；当前 fixture 的实际覆盖范围及未验证项必须明确标记。
+
+FP32 或混合精度由拆分系数、容器及 trace 的内存 profiling 驱动，须通过独立
+精度 ADR 约束累加精度、掩码变化及误差。分片存储须先证明归并是主要瓶颈，
+并定义固定归并顺序与共享资源预算。通用 PTM/Kraus、可训练噪声与 GPU
+需要独立的应用、数值和资源论证。
 
 开放研究议题：Rewind 精确 support 的充分条件、梯度感知截断、逆向 reconstruction error 的估计、checkpoint 策略、共享 observable 传播、CPU/GPU 多字编码。均不应阻塞 MVP；实验功能必须单独标识。
 
