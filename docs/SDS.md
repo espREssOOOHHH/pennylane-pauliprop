@@ -429,13 +429,18 @@ wire，电路仍可使用最多 512 个 wire。空 wire 列表测量固定设备
 对期望向量执行逆 Walsh–Hadamard 变换得到计算基概率。运算为 FP64，
 保留浮点舍入误差，不做截断、clamp 或重新归一化。旋转参数的一阶梯度
 支持原生 Jacobian、JVP、VJP 及 PennyLane parameter-shift/finite-diff；
-恒等矩的导数为零，VJP 使用概率变换的转置映射。Rewind、有限 shots、
-旋转基概率及有损概率配置显式拒绝。Tracker 的 `results` 返回概率向量，
-`native_propagations` 和 `pauli_stats` 按实际传播的 Z 串计量。
+恒等矩的导数为零，VJP 使用概率变换的转置映射。Rewind 概率梯度、
+有限 shots、旋转基概率及有损概率配置显式拒绝。无损前向可使用配置了 Rewind
+的设备。Tracker 的 `results` 返回逻辑测量结果，`native_propagations`
+和 `pauli_stats` 在前向及联合求导时按实际传播的词计量。单独求导时记录
+梯度调用次数及诊断。
 
-无损前向的 `qml.var` 支持至多 16 项的固定实系数 Pauli 和。移除恒等项后，
-分别传播一阶与二阶矩，归并平方中相同 Pauli 词并跳过反对易项的相消对，
-按 `⟨A²⟩ - ⟨A⟩²` 返回方差。两矩分别受现有资源限制。方差走
+无损前向的 `qml.var` 支持至多 16 项的固定实系数 Pauli 和。移除恒等项
+后，传播归一系数的单词及对易积词，重复词只传播一次。由 FP64 矩计算
+协方差，在有理数中积累系数加权结果并统一舍入到 FP64。确定性 Pauli 的
+协方差为零，反对易项的对称积为零。原始 Pauli 和及每个实际传播遵循输入项
+检查，`max_terms` 按每个矩执行，所有矩共享 tape 工作区。超出有限 FP64
+范围报错，下溢按 FP64 舍入。基础传播精度仍为 FP64。方差走
 `diff_method=None`；拒绝有损方差、可训练 observable 和方差梯度。
 
 | 方法 | 单 tape 内结果 | batch 结果 |

@@ -167,22 +167,261 @@ def test_autograd_native_vjp_accepts_nested_probability_cotangents():
 @pytest.mark.parametrize("interface", ["jax", "torch"])
 def test_optional_interfaces_native_probability_weighted_gradient(interface):
     framework = pytest.importorskip(interface)
-
-    @qml.qnode(
-        qml.device("pauliprop.cpu"), interface=interface, diff_method="device", device_vjp=True
+    circuit = qml.QNode(
+        mixed_probability_circuit,
+        qml.device("pauliprop.cpu"),
+        interface=interface,
+        diff_method="device",
+        device_vjp=True,
     )
+    dense = qml.QNode(
+        mixed_probability_circuit, qml.device("default.qubit"), diff_method="backprop"
+    )
+    angles = [0.31, -0.47]
+    reference = qml.grad(lambda p: mixed_probability_loss(dense, p))(
+        qml.numpy.array(angles, requires_grad=True)
+    )
+
+    def loss(params):
+        return mixed_probability_loss(circuit, params)
+
+    if interface == "jax":
+        with framework.experimental.enable_x64():
+            derivative = framework.grad(loss)(framework.numpy.array(angles))
+    else:
+        params = framework.tensor(angles, dtype=framework.float64, requires_grad=True)
+        derivative = framework.autograd.grad(loss(params), params)[0]
+    np.testing.assert_allclose(derivative, reference, atol=1e-10)
+
+
+@pytest.mark.parametrize("storage", ["hash", "sorted"])
+@pytest.mark.parametrize(("threads", "noisy"), [(1, False), (4, True)])
+def test_eight_active_probability_wires_consume_all_moments(storage, threads, noisy):
+    requested = [7, 0, 5, 1, 6, 2, 4, 3]
+
+    def circuit():
+        for wire in range(8):
+            qml.RY(0.13 + 0.04 * wire, wire)
+        for wire in range(7):
+            qml.CNOT([wire, wire + 1])
+        if noisy:
+            qml.AmplitudeDamping(0.23, 5)
+        return qml.probs(wires=requested)
+
+    device = qml.device("pauliprop.cpu", wires=8, storage=storage, threads=threads)
+    dense = qml.device("default.mixed" if noisy else "default.qubit", wires=8)
+    with qml.Tracker(device) as tracker:
+        actual = qml.QNode(circuit, device, diff_method=None)()
+    reference = qml.QNode(circuit, dense, diff_method=None)()
+    np.testing.assert_allclose(actual, reference, atol=1e-10, rtol=1e-9)
+    assert np.sum(actual) == pytest.approx(1.0, abs=1e-12)
+    assert tracker.totals["native_propagations"] == 255
+
+
+@pytest.mark.parametrize("storage", ["hash", "sorted"])
+def test_probability_moment_limits_and_retry(storage):
+    tape = qml.tape.QuantumScript([qml.RY(0.4, 0)], [qml.probs(wires=0)], trainable_params=[0])
+    device = qml.device("pauliprop.cpu", storage=storage, max_terms=1)
+    with pytest.raises(RuntimeError, match="max_terms"):
+        device.execute(tape)
+    with pytest.raises(RuntimeError, match="max_terms"):
+        device.compute_derivatives(tape)
+    np.testing.assert_array_equal(device.execute(tape.copy(operations=[qml.H(0)])), [0.5, 0.5])
+    with pytest.raises(RuntimeError, match="max_input_contributions"):
+        qml.device("pauliprop.cpu", storage=storage, max_input_contributions=0).execute(tape)
+    enough = qml.device("pauliprop.cpu", storage=storage, max_terms=2, max_input_contributions=1)
+    assert np.sum(enough.execute(tape)) == pytest.approx(1)
+
+
+def test_wide_entangled_probability_orders_and_rewind_forward():
+    tape = qml.tape.QuantumScript(
+        [qml.H(511), qml.CNOT([511, 64]), qml.X(0)],
+        [qml.probs(wires=[64, 0, 511]), qml.probs(wires=[0, 511, 64])],
+        trainable_params=[],
+    )
+    device = qml.device("pauliprop.cpu", wires=512, gradient_semantics="approximate_rewind")
+    first, second = device.execute(tape)
+    np.testing.assert_array_equal(first, [0, 0, 0.5, 0, 0, 0, 0, 0.5])
+    np.testing.assert_array_equal(second, [0, 0, 0, 0, 0.5, 0, 0, 0.5])
+    for method, args in (
+        (device.compute_derivatives, ()),
+        (device.execute_and_compute_derivatives, ()),
+        (device.compute_vjp, ((np.ones(8), np.ones(8)),)),
+        (device.execute_and_compute_vjp, ((np.ones(8), np.ones(8)),)),
+    ):
+        with pytest.raises(ValueError, match="Rewind"):
+            method(tape, *args)
+
+
+def mixed_probability_circuit(params):
+    qml.RY(params[0], 0)
+    qml.CNOT([0, 1])
+    qml.Rot(params[0], params[1], -params[0], 1)
+    return qml.probs(wires=[1, 0]), qml.expval(qml.Z(0)), qml.probs(wires=[1])
+
+
+def mixed_probability_loss(qnode, params):
+    full, scalar, marginal = qnode(params)
+    return full[0] - 0.2 * full[3] + 0.3 * scalar + 0.7 * marginal[1]
+
+
+@pytest.mark.parametrize("method", ["device", "best", "parameter-shift", "finite-diff"])
+def test_ragged_qnode_gradients_with_shared_composite_parameters(method):
+    ours = qml.QNode(
+        mixed_probability_circuit,
+        qml.device("pauliprop.cpu"),
+        diff_method=method,
+        device_vjp=method in ("device", "best"),
+    )
+    dense = qml.QNode(
+        mixed_probability_circuit, qml.device("default.qubit"), diff_method="backprop"
+    )
+    params = qml.numpy.array([0.31, -0.47], requires_grad=True)
+    for result, expected in zip(ours(params), dense(params), strict=True):
+        np.testing.assert_allclose(result, expected, atol=1e-12)
+    actual = qml.grad(lambda p: mixed_probability_loss(ours, p))(params)
+    expected = qml.grad(lambda p: mixed_probability_loss(dense, p))(params)
+    np.testing.assert_allclose(actual, expected, atol=1e-7 if method == "finite-diff" else 1e-10)
+
+
+@pytest.mark.parametrize("method", ["device", "best"])
+def test_differentiated_probability_broadcast_preserves_block_jacobian(method):
     def circuit(theta):
         qml.RY(theta, 0)
         return qml.probs(wires=0)
 
-    def loss(theta):
-        return circuit(theta)[1]
+    ours = qml.QNode(circuit, qml.device("pauliprop.cpu"), diff_method=method)
+    dense = qml.QNode(circuit, qml.device("default.qubit"), diff_method="backprop")
+    params = qml.numpy.array([0.1, 0.4, -0.7], requires_grad=True)
+    np.testing.assert_allclose(qml.jacobian(ours)(params), qml.jacobian(dense)(params), atol=1e-10)
 
-    angle = 0.41
-    if interface == "jax":
-        with framework.experimental.enable_x64():
-            derivative = framework.grad(loss)(framework.numpy.array(angle))
+
+def test_probability_workspace_and_derivative_tracker_accounting():
+    tape = qml.tape.QuantumScript(
+        [qml.RY(0.4, 0), qml.CNOT([0, 2])],
+        [qml.probs(wires=[0, 1, 2]), qml.expval(qml.Z(0)), qml.probs(wires=[2])],
+        trainable_params=[0],
+    )
+    device = qml.device("pauliprop.cpu")
+    with qml.Tracker(device) as tracker:
+        device.execute(tape)
+    peak = tracker.history["peak_workspace_bytes"][0]
+    assert tracker.totals["native_propagations"] == 9
+    assert len(tracker.history["pauli_stats"][0]) == 9
+    enough = qml.device("pauliprop.cpu", max_workspace_bytes=peak)
+    capped = qml.device("pauliprop.cpu", max_workspace_bytes=peak - 1)
+    assert enough.execute(tape)[1] == pytest.approx(np.cos(0.4))
+    with qml.Tracker(capped) as tracker, pytest.raises(RuntimeError, match="max_workspace_bytes"):
+        capped.execute(tape)
+    assert "tape_executions" not in tracker.totals
+    smaller = qml.tape.QuantumScript([], [qml.expval(qml.Z(0))])
+    assert capped.execute(smaller) == 1.0
+    with qml.Tracker(device) as tracker:
+        device.compute_derivatives(tape)
+        zero = device.compute_vjp(tape, (np.ones(8), 0.0, np.ones(2)))
+        assert zero == pytest.approx([0.0])
+        assert "native_propagations" not in tracker.totals
+        device.execute_and_compute_jvp(tape, 0.5)
+        assert tracker.totals["native_propagations"] == 9
+
+
+@pytest.mark.parametrize(
+    "bad_cotangents",
+    [
+        1.0,
+        ([1.0, 0.0],),
+        (1.0, 0.0),
+        ([[1.0, 0.0]], 0.0),
+        ([float("inf"), 0.0], 0.0),
+        ([1j, 0.0], 0.0),
+        ([1.0, 0.0], [1.0]),
+    ],
+)
+def test_mixed_probability_rejects_malformed_cotangents(bad_cotangents):
+    tape = qml.tape.QuantumScript(
+        [qml.RY(0.4, 0)], [qml.probs(wires=0), qml.expval(qml.Z(0))], trainable_params=[0]
+    )
+    with pytest.raises(ValueError, match="Cotangent"):
+        qml.device("pauliprop.cpu").compute_vjp(tape, bad_cotangents)
+
+
+def test_noisy_mixed_qnode_gradient_and_zero_rotation_match_dense():
+    def circuit(params):
+        qml.H(0)
+        qml.RY(params[0], 0)
+        qml.AmplitudeDamping(0.23, 0)
+        qml.RY(params[1], 0)
+        return qml.probs(wires=0), qml.expval(qml.X(0))
+
+    params = qml.numpy.array([0.0, 0.21], requires_grad=True)
+    actual = qml.QNode(circuit, qml.device("pauliprop.cpu"), diff_method="device")
+    dense = qml.QNode(circuit, qml.device("default.mixed"), diff_method="backprop")
+    for measurement in (0, 1):
+        reference = qml.jacobian(lambda p, index=measurement: dense(p)[index])(params)
+        np.testing.assert_allclose(
+            qml.jacobian(lambda p, index=measurement: actual(p)[index])(params),
+            reference,
+            atol=1e-10,
+        )
+    assert abs(qml.jacobian(lambda p: actual(p)[0])(params)[0, 0]) > 0.2
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+def test_qnode_probability_limit_and_per_call_shots(fixed):
+    def circuit(subset):
+        qml.X(8)
+        return qml.probs(wires=range(8) if subset else None)
+
+    device = qml.device("pauliprop.cpu", wires=9 if fixed else None)
+    if fixed:
+        qnode = qml.QNode(circuit, device, diff_method=None)
     else:
-        theta = framework.tensor(angle, dtype=framework.float64, requires_grad=True)
-        derivative = framework.autograd.grad(loss(theta), theta)[0]
-    assert float(derivative) == pytest.approx(0.5 * np.sin(angle), abs=1e-12)
+
+        def dynamic(subset):
+            for wire in range(8):
+                qml.Identity(wire)
+            return circuit(subset)
+
+        qnode = qml.QNode(dynamic, device, diff_method=None)
+    with pytest.raises(ValueError, match="between 1 and 8"):
+        qnode(False)
+    assert qnode(True)[0] == 1
+    with pytest.raises(ValueError, match="Finite shots"):
+        qml.set_shots(qnode, shots=5)(True)
+    with pytest.raises(ValueError, match="lossless"):
+        qml.QNode(circuit, qml.device("pauliprop.cpu", min_abs_coeff=0.1), diff_method=None)(True)
+
+
+def test_heterogeneous_batch_probability_products_match_separate_calls():
+    device = qml.device("pauliprop.cpu", threads=2)
+    differentiated = qml.tape.QuantumScript(
+        [qml.RY(0.31, 0), qml.CNOT([0, 1]), qml.RX(-0.47, 1)],
+        [qml.probs(wires=[1, 0]), qml.expval(qml.Z(0)), qml.probs(wires=[1])],
+        trainable_params=[0, 1],
+    )
+    fixed = differentiated.copy(operations=[qml.X(0)], trainable_params=[])
+    tapes = (differentiated, fixed)
+
+    def assert_leaves(actual, expected):
+        for result, target in zip(
+            qml.pytrees.flatten(actual)[0], qml.pytrees.flatten(expected)[0], strict=True
+        ):
+            np.testing.assert_allclose(result, target, atol=1e-12)
+
+    cases = (
+        (device.compute_derivatives, device.execute_and_compute_derivatives, ((), ())),
+        (device.compute_jvp, device.execute_and_compute_jvp, (([0.4, -0.3],), ([],))),
+        (
+            device.compute_vjp,
+            device.execute_and_compute_vjp,
+            ((([0.2, 0.3, -0.4, 0.7], 0.3, [-0.5, 0.2]),), ((np.ones(4), 0.2, np.ones(2)),)),
+        ),
+    )
+    for separate, joint, args in cases:
+        products = (tuple(item[0] for item in args),) if args[0] else ()
+        values, derivatives = joint(tapes, *products)
+        assert_leaves(values, device.execute(tapes))
+        assert_leaves(
+            derivatives, tuple(separate(tape, *arg) for tape, arg in zip(tapes, args, strict=True))
+        )
+    assert device.execute_and_compute_derivatives(()) == ((), ())

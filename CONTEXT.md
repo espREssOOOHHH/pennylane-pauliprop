@@ -314,3 +314,24 @@ macOS arm64、LLVM 23.1.6、CPython 3.13.18 和 PennyLane 0.45.1 的
 pytest，含非 JIT JAX/JAXlib 0.7.1 与 Torch 2.15.0 的概率梯度。
 Ubuntu 24.04.5 LTS / WSL2 x86_64 使用 Clang 18.1.3 和 CPython 3.12.3
 重新构建隔离 wheel，插件冒烟及 542 项 pytest 通过，13 项可选接口跳过。
+
+## M8 独立审查整改
+
+在 `510063f` 的真实 QNode 中复现 (10^8 Z + X) 方差误算为 0。
+整改改用 Pauli 协方差及去重后的单位系数矩，避免大确定性分量吞掉小方差。
+资源与 Tracker 按实际传播的矩计量，原始 observable 项数仍检查。数值范围及
+FP64 矩的精度边界见 [M8 ADR](docs/adr/2026-12-09_m8-computational-probabilities.md)。
+
+T40–T42 增加 8 个活跃 wire 的密集对照、512-wire 跨字纠缠、概率候选及
+PMR 限制和失败后重试。T43 增加共享参数复合门、广播、混合形状、
+异构批次及真实 Autograd、Torch、非 JIT JAX 回归。T44 增加确定性高动态
+范围、相位、下溢溢出、输入项数、方差拒绝及重复矩复用。
+
+验证对象为 `510063f` 加本节整改工作区。macOS arm64 / LLVM 23.1.6 /
+CPython 3.13.18 / PennyLane 0.45.1 的完整门禁通过 65 项 CTest、591 项
+pytest、静态检查、Julia fixture、VQE 与 Release benchmark 冒烟。补齐四个
+回归后重跑全部 Python，595 项通过、13 项可选用例跳过。同生产代码的
+macOS arm64 隔离 wheel 通过全部 608 项 pytest，WSL2 x86_64 /
+CPython 3.12.3 隔离 wheel 通过 595 项、跳过 13 项，两边插件冒烟均通过。
+纯原生实现未改动；基线 [CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48238945335)
+的 Linux、macOS 质量检查和 Linux ASan/UBSan 均通过。

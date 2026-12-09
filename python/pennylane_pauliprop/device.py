@@ -3,7 +3,7 @@
 import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from itertools import combinations, islice
+from itertools import islice
 
 import numpy as np
 import pennylane as qml
@@ -12,6 +12,7 @@ from pennylane.math import Interface
 from pennylane.transforms.core import CompilePipeline
 
 from . import _core
+from ._variance import VariancePlan
 
 _CLIFFORD = {
     "PauliX",
@@ -393,7 +394,7 @@ class PauliPropagationDevice(Device):
                 raise ValueError("Operation decomposition exceeds the gate limit")
         return expanded
 
-    def _serialize(self, tape, *, differentiated=False):
+    def _serialize(self, tape, *, differentiated=False, variance_plans=None):
         if tape.shots:
             raise ValueError("Finite shots are not supported")
         if tape.batch_size is not None:
@@ -452,9 +453,11 @@ class PauliPropagationDevice(Device):
                 continue
             sentence = measurement.obs.pauli_rep
             if isinstance(measurement, qml.measurements.VarianceMP):
+                plan = self._variance_plan(sentence)
+                if variance_plans is not None:
+                    variance_plans.append(plan)
                 observables.extend(
-                    self._serialize_terms(moment, wire_map)
-                    for moment in self._variance_observables(sentence)
+                    self._serialize_terms({word: 1.0}, wire_map) for word in plan.words
                 )
             else:
                 observables.append(self._serialize_terms(sentence, wire_map))
@@ -494,21 +497,13 @@ class PauliPropagationDevice(Device):
             terms.append(("".join(letters), self._real_coefficient(coefficient)))
         return terms
 
-    def _variance_observables(self, sentence):
+    def _variance_plan(self, sentence):
         self._check_input_contributions(len(sentence))
         if len(sentence) > _MAX_VARIANCE_TERMS:
             raise ValueError(f"Variance supports at most {_MAX_VARIANCE_TERMS} Pauli terms")
-        mean = {word: self._real_coefficient(value) for word, value in sentence.items()}
+        coefficients = {word: self._real_coefficient(value) for word, value in sentence.items()}
         # The identity offset cancels from variance and can dwarf other terms.
-        mean = {word: value for word, value in mean.items() if word and value != 0}
-        square = qml.pauli.PauliSentence(
-            {qml.pauli.PauliWord({}): sum(c * c for c in mean.values())}
-        )
-        for (lhs, left), (rhs, right) in combinations(mean.items(), 2):
-            if lhs.commutes_with(rhs):
-                [(word, phase)] = (lhs @ rhs).items()
-                square[word] += (left * right) * (2 * phase)
-        return mean, {word: coeff for word, coeff in square.items() if coeff != 0}
+        return VariancePlan({word: value for word, value in coefficients.items() if word and value})
 
     @staticmethod
     def _probability_observables(wires, wire_map):
@@ -533,8 +528,11 @@ class PauliPropagationDevice(Device):
             pairs[:, 1] = low - high
         return output
 
-    def _restore_measurements(self, tape, num_wires, native_values, *, derivative=False):
+    def _restore_measurements(
+        self, tape, num_wires, native_values, *, derivative=False, variance_plans=()
+    ):
         moments = iter(native_values)
+        variances = iter(variance_plans)
         results = []
         for measurement in tape.measurements:
             if isinstance(measurement, qml.measurements.ProbabilityMP):
@@ -543,11 +541,7 @@ class PauliPropagationDevice(Device):
                 identity = np.full_like(values[:1], 0.0 if derivative else 1.0)
                 results.append(self._probability_transform(np.concatenate((identity, values))))
             elif isinstance(measurement, qml.measurements.VarianceMP):
-                mean = next(moments)
-                variance = next(moments) - mean * mean
-                if not math.isfinite(variance):
-                    raise OverflowError("Variance calculation overflowed")
-                results.append(variance)
+                results.append(next(variances).evaluate(moments))
             else:
                 results.append(next(moments))
         return results
@@ -631,18 +625,23 @@ class PauliPropagationDevice(Device):
         tapes = (circuits,) if single else tuple(circuits)
         tracker_active = self.tracker.active
         kernel = _core.execute_native_with_stats if tracker_active else _core.execute_native
-        jobs = (
-            (
-                tape,
-                (*self._serialize(tape), *self._propagation_options(), self.storage),
-                (self.max_workspace_bytes,),
-            )
-            for tape in tapes
-        )
+
+        def jobs():
+            for tape in tapes:
+                variances = []
+                serialized = self._serialize(tape, variance_plans=variances)
+                yield (
+                    (tape, variances),
+                    (*serialized, *self._propagation_options(), self.storage),
+                    (self.max_workspace_bytes,),
+                )
+
         results = []
-        for tape, arguments, result in self._run_tape_jobs(jobs, len(tapes), kernel):
+        for (tape, variances), arguments, result in self._run_tape_jobs(jobs(), len(tapes), kernel):
             native_values = result[0] if tracker_active else result
-            values = self._restore_measurements(tape, arguments[0], native_values)
+            values = self._restore_measurements(
+                tape, arguments[0], native_values, variance_plans=variances
+            )
             if tracker_active:
                 _, raw_stats, peak = result
                 self._record_execution(
