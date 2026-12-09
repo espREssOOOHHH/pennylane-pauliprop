@@ -3,7 +3,7 @@
 import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from itertools import islice
+from itertools import combinations, islice
 
 import numpy as np
 import pennylane as qml
@@ -47,6 +47,7 @@ _DECOMPOSE = {
 }
 _NATIVE_GATES = _CLIFFORD | _ROTATIONS | _PAULI_ROTATIONS | _NOOPS | _NOISE_CHANNELS
 _MAX_PROBABILITY_WIRES = 8
+_MAX_VARIANCE_TERMS = 16
 _STAT_NAMES = (
     "discarded_l1",
     "discarded_l2_squared",
@@ -249,10 +250,17 @@ class PauliPropagationDevice(Device):
             if isinstance(measurement, qml.measurements.ProbabilityMP):
                 self._validate_probability(measurement, tape, differentiated)
                 continue
-            if not isinstance(measurement, qml.measurements.ExpectationMP):
-                raise ValueError("Only analytic expectation measurements are supported")
+            if isinstance(measurement, qml.measurements.VarianceMP):
+                if differentiated:
+                    raise ValueError("Variance measurements are forward-only; use diff_method=None")
+                if self._lossy:
+                    raise ValueError("Variance measurements require lossless propagation")
+            elif not isinstance(measurement, qml.measurements.ExpectationMP):
+                raise ValueError(
+                    "Only analytic expectation, probability and variance are supported"
+                )
             if measurement.obs is None or measurement.obs.pauli_rep is None:
-                raise ValueError("Expectation requires an explicit Pauli-representable observable")
+                raise ValueError("Measurement requires an explicit Pauli-representable observable")
         all_parameters = tape.get_parameters(trainable_only=False)
         for index in tape.trainable_params:
             if index >= len(tape.par_info):
@@ -270,8 +278,8 @@ class PauliPropagationDevice(Device):
     def _validate_probability(self, measurement, tape, differentiated):
         if measurement.obs is not None or measurement.mv is not None:
             raise ValueError("Probabilities require a computational basis wire measurement")
-        if differentiated:
-            raise ValueError("Probability measurements are forward-only; use diff_method=None")
+        if differentiated and self.gradient_semantics == "approximate_rewind":
+            raise ValueError("Approximate Rewind does not support probability derivatives")
         if self._lossy:
             raise ValueError("Probability measurements require lossless propagation")
         device_wires = self.wires if self.wires is not None else tape.wires
@@ -442,32 +450,14 @@ class PauliPropagationDevice(Device):
                 measured_wires = measurement.wires or wires
                 observables.extend(self._probability_observables(measured_wires, wire_map))
                 continue
-            if not isinstance(measurement, qml.measurements.ExpectationMP):
-                raise ValueError("Only analytic expectation measurements are supported")
-            if measurement.obs is None:
-                raise ValueError("Expectation requires an explicit Pauli-representable observable")
             sentence = measurement.obs.pauli_rep
-            if sentence is None:
-                raise ValueError("Observable has no Pauli representation")
-            if (
-                self.max_input_contributions is not None
-                and len(sentence) > self.max_input_contributions
-            ):
-                raise ValueError("max_input_contributions exceeded by Pauli representation")
-            terms = []
-            for pauli_word, coefficient in sentence.items():
-                value = complex(coefficient)
-                if (
-                    not math.isfinite(value.real)
-                    or not math.isfinite(value.imag)
-                    or abs(value.imag) > 1e-12
-                ):
-                    raise ValueError("Observable coefficients must be finite and real")
-                letters = ["I"] * len(wires)
-                for wire, letter in pauli_word.items():
-                    letters[wire_map[wire]] = letter
-                terms.append(("".join(letters), float(value.real)))
-            observables.append(terms)
+            if isinstance(measurement, qml.measurements.VarianceMP):
+                observables.extend(
+                    self._serialize_terms(moment, wire_map)
+                    for moment in self._variance_observables(sentence)
+                )
+            else:
+                observables.append(self._serialize_terms(sentence, wire_map))
         serialized = (len(wires), one_wires, gates, observables)
         if not differentiated:
             return serialized
@@ -478,6 +468,47 @@ class PauliPropagationDevice(Device):
                 raise ValueError("Native derivatives require preprocessed rotation parameters")
             slots.append(gate_indices[info["op_idx"]])
         return serialized, slots
+
+    @staticmethod
+    def _real_coefficient(coefficient):
+        value = complex(coefficient)
+        if (
+            not math.isfinite(value.real)
+            or not math.isfinite(value.imag)
+            or abs(value.imag) > 1e-12
+        ):
+            raise ValueError("Observable coefficients must be finite and real")
+        return value.real
+
+    def _check_input_contributions(self, count):
+        if self.max_input_contributions is not None and count > self.max_input_contributions:
+            raise ValueError("max_input_contributions exceeded by Pauli representation")
+
+    def _serialize_terms(self, sentence, wire_map):
+        self._check_input_contributions(len(sentence))
+        terms = []
+        for pauli_word, coefficient in sentence.items():
+            letters = ["I"] * len(wire_map)
+            for wire, letter in pauli_word.items():
+                letters[wire_map[wire]] = letter
+            terms.append(("".join(letters), self._real_coefficient(coefficient)))
+        return terms
+
+    def _variance_observables(self, sentence):
+        self._check_input_contributions(len(sentence))
+        if len(sentence) > _MAX_VARIANCE_TERMS:
+            raise ValueError(f"Variance supports at most {_MAX_VARIANCE_TERMS} Pauli terms")
+        mean = {word: self._real_coefficient(value) for word, value in sentence.items()}
+        # The identity offset cancels from variance and can dwarf other terms.
+        mean = {word: value for word, value in mean.items() if word and value != 0}
+        square = qml.pauli.PauliSentence(
+            {qml.pauli.PauliWord({}): sum(c * c for c in mean.values())}
+        )
+        for (lhs, left), (rhs, right) in combinations(mean.items(), 2):
+            if lhs.commutes_with(rhs):
+                [(word, phase)] = (lhs @ rhs).items()
+                square[word] += (left * right) * (2 * phase)
+        return mean, {word: coeff for word, coeff in square.items() if coeff != 0}
 
     @staticmethod
     def _probability_observables(wires, wire_map):
@@ -491,26 +522,59 @@ class PauliPropagationDevice(Device):
             yield [("".join(letters), 1.0)]
 
     @staticmethod
-    def _forward_measurements(tape, num_wires, native_values):
+    def _probability_transform(values):
+        width = len(values).bit_length() - 1
+        output = values / len(values)
+        for shift in range(width):
+            block = 1 << shift
+            pairs = output.reshape(len(values) // (2 * block), 2, block, *values.shape[1:])
+            low, high = pairs[:, 0].copy(), pairs[:, 1].copy()
+            pairs[:, 0] = low + high
+            pairs[:, 1] = low - high
+        return output
+
+    def _restore_measurements(self, tape, num_wires, native_values, *, derivative=False):
         moments = iter(native_values)
         results = []
         for measurement in tape.measurements:
-            if not isinstance(measurement, qml.measurements.ProbabilityMP):
+            if isinstance(measurement, qml.measurements.ProbabilityMP):
+                width = len(measurement.wires) or num_wires
+                values = np.array(tuple(islice(moments, (1 << width) - 1)), dtype=np.float64)
+                identity = np.full_like(values[:1], 0.0 if derivative else 1.0)
+                results.append(self._probability_transform(np.concatenate((identity, values))))
+            elif isinstance(measurement, qml.measurements.VarianceMP):
+                mean = next(moments)
+                variance = next(moments) - mean * mean
+                if not math.isfinite(variance):
+                    raise OverflowError("Variance calculation overflowed")
+                results.append(variance)
+            else:
                 results.append(next(moments))
-                continue
-            width = len(measurement.wires) or num_wires
-            # All supported gates and channels preserve the identity moment.
-            count = 1 << width
-            probabilities = np.fromiter(
-                (1.0, *islice(moments, count - 1)), dtype=np.float64, count=count
-            )
-            for shift in range(width):
-                pairs = probabilities.reshape(-1, 2, 1 << shift)
-                low, high = pairs[:, 0].copy(), pairs[:, 1].copy()
-                pairs[:, 0] = low + high
-                pairs[:, 1] = low - high
-            results.append(probabilities / count)
         return results
+
+    def _probability_cotangents(self, tape, num_wires, cotangents):
+        grouped = (cotangents,) if len(tape.measurements) == 1 else cotangents
+        if isinstance(grouped, np.ndarray) and grouped.ndim == 0:
+            raise ValueError("Cotangent structure must match measurements")
+        if not isinstance(grouped, (tuple, list, np.ndarray)) or len(grouped) != len(
+            tape.measurements
+        ):
+            raise ValueError("Cotangent structure must match measurements")
+        native = []
+        for measurement, cotangent in zip(tape.measurements, grouped, strict=True):
+            value = np.asarray(cotangent)
+            if value.dtype.kind not in "biuf" or not np.all(np.isfinite(value)):
+                raise ValueError("Cotangent values must be finite and real")
+            if isinstance(measurement, qml.measurements.ProbabilityMP):
+                width = len(measurement.wires) or num_wires
+                if value.shape != (1 << width,):
+                    raise ValueError("Cotangent shape must match the probability vector")
+                native.extend(self._probability_transform(value)[1:])
+            elif value.ndim == 0:
+                native.append(float(value))
+            else:
+                raise ValueError("Cotangent shape must match the scalar expectation")
+        return native
 
     def _propagation_options(self):
         return self.min_abs_coeff, self.max_weight, self.max_terms, self.max_input_contributions
@@ -578,7 +642,7 @@ class PauliPropagationDevice(Device):
         results = []
         for tape, arguments, result in self._run_tape_jobs(jobs, len(tapes), kernel):
             native_values = result[0] if tracker_active else result
-            values = self._forward_measurements(tape, arguments[0], native_values)
+            values = self._restore_measurements(tape, arguments[0], native_values)
             if tracker_active:
                 _, raw_stats, peak = result
                 self._record_execution(
@@ -612,7 +676,11 @@ class PauliPropagationDevice(Device):
         def jobs():
             for tape, vector in zip(tapes, vectors, strict=True):
                 serialized, slots = self._serialize(tape, differentiated=True)
-                if kind != "derivative":
+                if kind == "vjp" and any(
+                    isinstance(mp, qml.measurements.ProbabilityMP) for mp in tape.measurements
+                ):
+                    vector = self._probability_cotangents(tape, serialized[0], vector)
+                elif kind != "derivative":
                     vector = np.asarray(vector)
                     if vector.dtype.kind not in "biuf" or vector.ndim > 1:
                         raise ValueError("Derivative products require real scalar or vector inputs")
@@ -637,18 +705,28 @@ class PauliPropagationDevice(Device):
             jobs(), len(tapes), _core.differentiate_native
         ):
             forward, derivative, stats, boundary, rewind_stats, peak = result
+            forward = self._restore_measurements(tape, serialized[0], forward)
             values.append(self._measurements(forward))
             if kind == "vjp":
-                derivatives.append(np.asarray(derivative[0]))
+                vjp = np.asarray(derivative[0])
+                if config.use_device_jacobian_product and config.interface in (
+                    Interface.JAX,
+                    Interface.JAX_JIT,
+                ):
+                    # PennyLane's JAX callback expects one leaf per tape parameter.
+                    vjp = tuple(vjp)
+                derivatives.append(vjp)
             else:
-                derivatives.append(
-                    self._measurements(
-                        tuple(
-                            self._measurements([np.asarray(value) for value in row])
-                            for row in derivative
-                        )
-                    )
+                restored = self._restore_measurements(
+                    tape, serialized[0], derivative, derivative=True
                 )
+                rows = (
+                    np.asarray(row).T
+                    if isinstance(mp, qml.measurements.ProbabilityMP)
+                    else [np.asarray(value) for value in row]
+                    for mp, row in zip(tape.measurements, restored, strict=True)
+                )
+                derivatives.append(self._measurements([self._measurements(row) for row in rows]))
             if self.tracker.active:
                 diagnostics = {
                     "near_truncation_boundary": tuple(boundary),

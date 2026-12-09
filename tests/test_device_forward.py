@@ -539,7 +539,7 @@ def test_fixed_coefficient_vqe_smoke_matches_default_qubit():
         lambda: qml.counts(wires=0),
         lambda: qml.state(),
         lambda: qml.density_matrix(wires=0),
-        lambda: qml.var(qml.Z(0)),
+        lambda: qml.vn_entropy(wires=0),
     ],
 )
 def test_unsupported_measurement_matrix(measurement):

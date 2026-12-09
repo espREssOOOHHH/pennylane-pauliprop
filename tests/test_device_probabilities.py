@@ -94,11 +94,95 @@ def test_probabilities_require_lossless_computational_basis_and_respect_budget()
         qml.device("pauliprop.cpu").execute(tape.copy(shots=100))
 
 
-@pytest.mark.parametrize("method", ["device", "parameter-shift", "finite-diff"])
-def test_probability_measurement_is_forward_only(method):
+@pytest.mark.parametrize("method", ["device", "best", "parameter-shift", "finite-diff"])
+def test_qnode_probability_jacobian_matches_dense_reference(method):
+    def circuit(params):
+        qml.RY(params[0], "a")
+        qml.CNOT(["a", "b"])
+        qml.RX(params[1], "b")
+        return qml.probs(wires=["b", "a"])
+
+    ours = qml.QNode(circuit, qml.device("pauliprop.cpu"), diff_method=method)
+    dense = qml.QNode(circuit, qml.device("default.qubit"), diff_method="backprop")
+    angles = qml.numpy.array([0.42, -0.7], requires_grad=True)
+    np.testing.assert_allclose(qml.jacobian(ours)(angles), qml.jacobian(dense)(angles), atol=1e-7)
+
+
+def test_native_probability_products_match_mixed_measurement_analytic_oracle():
+    device = qml.device("pauliprop.cpu", threads=4)
+    angle = 0.37
+    tape = qml.tape.QuantumScript(
+        [qml.RY(angle, 0), qml.CNOT([0, 1]), qml.AmplitudeDamping(0.2, 1)],
+        [qml.expval(qml.Z(0)), qml.probs(wires=[1, 0])],
+        trainable_params=[0],
+    )
+    excited = np.sin(angle / 2) ** 2
+    expected_p = np.array([1 - excited, 0.2 * excited, 0, 0.8 * excited])
+    expected_jac = np.sin(angle) / 2 * np.array([-1, 0.2, 0, 0.8])
+    scalar_jac = -np.sin(angle)
+    jacobian = device.compute_derivatives(tape)
+    assert jacobian[0] == pytest.approx(scalar_jac)
+    np.testing.assert_allclose(jacobian[1], expected_jac, atol=1e-12)
+    with qml.Tracker(device) as tracker:
+        values, jvp = device.execute_and_compute_jvp(tape, 0.4)
+    assert values[0] == pytest.approx(np.cos(angle))
+    np.testing.assert_allclose(values[1], expected_p, atol=1e-12)
+    assert jvp[0] == pytest.approx(0.4 * scalar_jac)
+    np.testing.assert_allclose(jvp[1], 0.4 * expected_jac, atol=1e-12)
+    assert tracker.totals["native_propagations"] == 4
+    weights = np.array([0.1, -0.3, 0.2, 0.7])
+    _, vjp = device.execute_and_compute_vjp(tape, (0.6, weights))
+    np.testing.assert_allclose(vjp, [0.6 * scalar_jac + weights @ expected_jac], atol=1e-12)
+    with pytest.raises(ValueError, match="Cotangent"):
+        device.compute_vjp(tape, (0.6, [1.0, 2.0]))
+
+
+def test_probability_jacobian_without_trainable_slots_and_rewind_refusal():
+    tape = qml.tape.QuantumScript([qml.X(0)], [qml.probs(wires=0)], trainable_params=[])
     device = qml.device("pauliprop.cpu")
-    tape = qml.tape.QuantumScript([qml.RY(0.2, 0)], [qml.probs(wires=0)], trainable_params=[0])
-    config = ExecutionConfig(gradient_method=method)
-    assert not device.supports_derivatives(config, tape)
-    with pytest.raises(ValueError, match="forward-only"):
-        device.setup_execution_config(config, tape)
+    assert device.compute_derivatives(tape) == ()
+    np.testing.assert_array_equal(device.compute_jvp(tape, []), [0, 0])
+    assert device.compute_vjp(tape, [0.1, 0.2]).size == 0
+    rewind = qml.device("pauliprop.cpu", gradient_semantics="approximate_rewind")
+    config = ExecutionConfig(gradient_method="device")
+    assert not rewind.supports_derivatives(config, tape)
+    with pytest.raises(ValueError, match="Rewind"):
+        rewind.compute_derivatives(tape)
+
+
+def test_autograd_native_vjp_accepts_nested_probability_cotangents():
+    @qml.qnode(qml.device("pauliprop.cpu"), diff_method="device", device_vjp=True)
+    def circuit(theta):
+        qml.RY(theta, 0)
+        return qml.probs(wires=0), qml.expval(qml.Z(0))
+
+    def loss(theta):
+        probabilities, expectation = circuit(theta)
+        return probabilities[1] + 0.2 * expectation
+
+    theta = qml.numpy.array(0.41, requires_grad=True)
+    assert qml.grad(loss)(theta) == pytest.approx(0.3 * np.sin(theta), abs=1e-12)
+
+
+@pytest.mark.parametrize("interface", ["jax", "torch"])
+def test_optional_interfaces_native_probability_weighted_gradient(interface):
+    framework = pytest.importorskip(interface)
+
+    @qml.qnode(
+        qml.device("pauliprop.cpu"), interface=interface, diff_method="device", device_vjp=True
+    )
+    def circuit(theta):
+        qml.RY(theta, 0)
+        return qml.probs(wires=0)
+
+    def loss(theta):
+        return circuit(theta)[1]
+
+    angle = 0.41
+    if interface == "jax":
+        with framework.experimental.enable_x64():
+            derivative = framework.grad(loss)(framework.numpy.array(angle))
+    else:
+        theta = framework.tensor(angle, dtype=framework.float64, requires_grad=True)
+        derivative = framework.autograd.grad(loss(theta), theta)[0]
+    assert float(derivative) == pytest.approx(0.5 * np.sin(angle), abs=1e-12)

@@ -68,7 +68,7 @@ print(qml.grad(circuit)(angle))  # -0.389418342...
 | 限制 | 当前范围 |
 | --- | --- |
 | 设备与初态 | CPU、最多 512 wires，支持全零初态和计算基 `BasisState` |
-| 测量 | 解析 Pauli 期望值和计算基概率；暂不支持有限 shots、samples、counts、态矢量及密度矩阵 |
+| 测量 | 解析 Pauli 期望值、计算基概率和 Pauli 和方差；暂不支持有限 shots、samples、counts、态矢量及密度矩阵 |
 | 电路 | 支持列出的门及分解；暂不支持中途测量、任意初态准备及通用噪声 |
 | 微分 | 一阶梯度；暂不支持 Rewind JVP、高阶微分和 JAX JIT |
 
@@ -79,8 +79,11 @@ M7 开发分支在解析电路中支持 `qml.DepolarizingChannel(p, wires=wire)`
 PennyLane 的 QNode 和 `qml.execute` 在求导前检查每条原始 tape 的可训练槽位。
 直接调用 `Device.execute` 只计算前向值。
 
-M8 开发分支支持 `qml.probs(wires=[...])`，每项结果最多测量 8 个 wire。
-使用无损传播并设置 `diff_method=None`。概率索引的最高位对应请求中的第一个 wire。
+M8 开发分支支持无损 `qml.probs(wires=[...])`，每项结果最多测量 8 个 wire。
+概率索引的最高位对应请求中的第一个 wire。原生一阶 Jacobian、JVP 和 VJP
+使用 `diff_method="device"`，也可用 PennyLane 的 parameter-shift 或有限差分。
+对最多含 16 项固定实系数 Pauli 和的无损 `qml.var(observable)`，
+请用 `diff_method=None`。
 
 可运行 [VQE 示例](examples/vqe.py) 查看如何使用 parameter-shift 优化电路。
 

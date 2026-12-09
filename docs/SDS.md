@@ -42,7 +42,7 @@
 | FR-11 | CPU 多线程、工作区复用与稳态性能测试 | P0 | T32–T34 |
 | FR-12 | 安装包、CI、用户文档、许可证与来源记录 | P0 | T35–T36 |
 | FR-13 | 非幺正 PTM/noise channel 及其 Forward/Cached Reverse 梯度 | P1 | T37–T39（固定概率单线通道） |
-| FR-14 | 小规模 probs/var、FP32、checkpointing、sharded storage | P1 | T40–T42（解析计算基概率）；其余待扩展 |
+| FR-14 | 小规模 probs/var、FP32、checkpointing、sharded storage | P1 | T40–T44（解析计算基概率、概率一阶梯度、Pauli 和方差）；其余待扩展 |
 | FR-15 | GPU、Monte Carlo、symbolic surrogate、梯度感知截断、高阶导数 | P2 | 独立提案 |
 
 ### 1.3 非目标
@@ -353,7 +353,7 @@ def circuit(theta):
 
 `gradient_engine` 接受 `"auto"`、`"cached_reverse"`、`"rewind"`，引擎和语义不兼容时构造失败。JVP 固定走 Forward AD。 `max_gradient_terms` 默认 1,000,000，限制 Cached Reverse 保存的 primal/结构词条和当前结构 support、Forward AD 每步归并容器的不同 tangent 键（包括尚未清理的相消零键），以及 Rewind 每步结构 support。传入零 cotangent 时，VJP 仍按同样的每测量预算执行。设备资源由构造参数设置，非空 `ExecutionConfig.device_options` 将被拒绝。它按词条计数。`max_workspace_bytes` 独立限制原生工作分配，两种上限同时生效。 `max_weight`、`max_terms`、`max_input_contributions` 继续转发至传播核心。
 
-设备接受固定 wires 或从 tape 推导动态 wires，统一映射为内部连续索引，并在传播前检查原始 tape 所有 wires；拒绝超过 512 wires。只接受开头单个 BasisState，测量支持已支持的 Pauli observable 的解析 expectation 及 §8.4 的计算基概率。原始可微 tape 上的训练 observable 系数在梯度展开前拒绝；固定实系数允许。未知操作/测量、有限 shots、不受支持的通道与中途测量显式拒绝。
+设备接受固定 wires 或从 tape 推导动态 wires，统一映射为内部连续索引，并在传播前检查原始 tape 所有 wires；拒绝超过 512 wires。只接受开头单个 BasisState，测量支持 Pauli observable 的解析期望值及 §8.4 的计算基概率和 Pauli 和方差。可训练 observable 系数在梯度展开前拒绝；固定实系数允许。未知操作/测量、有限 shots、不受支持的通道与中途测量显式拒绝。
 
 ### 8.2 Device 方法
 
@@ -427,16 +427,22 @@ wire，电路仍可使用最多 512 个 wire。空 wire 列表测量固定设备
 动态设备则使用 tape 的 wire 顺序；显式请求按给定顺序排列，首个 wire
 是结果索引的最高位。每个非空子集的 Z 串期望独立传播，空集的期望为 1。
 对期望向量执行逆 Walsh–Hadamard 变换得到计算基概率。运算为 FP64，
-保留浮点舍入误差，不做截断、clamp 或重新归一化。QNode 使用
-`diff_method=None`；原生及 transform 梯度、有限 shots、旋转基概率及
-有损配置显式拒绝。Tracker 的 `results` 返回概率向量，
+保留浮点舍入误差，不做截断、clamp 或重新归一化。旋转参数的一阶梯度
+支持原生 Jacobian、JVP、VJP 及 PennyLane parameter-shift/finite-diff；
+恒等矩的导数为零，VJP 使用概率变换的转置映射。Rewind、有限 shots、
+旋转基概率及有损概率配置显式拒绝。Tracker 的 `results` 返回概率向量，
 `native_propagations` 和 `pauli_stats` 按实际传播的 Z 串计量。
+
+无损前向的 `qml.var` 支持至多 16 项的固定实系数 Pauli 和。移除恒等项后，
+分别传播一阶与二阶矩，归并平方中相同 Pauli 词并跳过反对易项的相消对，
+按 `⟨A²⟩ - ⟨A⟩²` 返回方差。两矩分别受现有资源限制。方差走
+`diff_method=None`；拒绝有损方差、可训练 observable 和方差梯度。
 
 | 方法 | 单 tape 内结果 | batch 结果 |
 |---|---|---|
 | execute | k=1: scalar 或概率向量；k>1: tuple，元素保持测量顺序 | 外层 tuple，顺序与 tape 相同 |
-| compute_derivatives | k=p=1: 0-D NumPy array；k=1,p>1: tuple[p]；k>1,p=1: tuple[k]；k>1,p>1: tuple[k][p] | 外层 tuple |
-| compute_jvp | k=1: scalar；k>1: tuple[k] | 外层 tuple |
+| compute_derivatives | 每项测量按参数组织结果。单参数返回标量或概率向量，多参数返回 tuple；多测量再加测量层 | 外层 tuple |
+| compute_jvp | 每项测量返回标量或概率向量；多测量返回 tuple[k] | 外层 tuple |
 | compute_vjp | shape (p,) 的数组 | 外层 tuple |
 | execute_and_compute_* | `(results_batch, derivatives_batch)` | 保持上述各自结构 |
 
@@ -560,7 +566,9 @@ CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module
 | T39 | 拒绝非法概率、可训练概率、不可逆通道的 Rewind 及不受支持的通道；检验稀疏候选归并、门级截断和工作区资源限制 |
 | T40 | 计算基概率与 default.qubit/default.mixed 对照；固定和动态 wires、边缘化、显式 wire 顺序、512-wire 稀疏电路 |
 | T41 | 混合测量、广播、串/并行与 Tracker 返回结构；Hash/Sorted 共用现有资源检查 |
-| T42 | 拒绝超宽测量、旋转基、shots、有损配置及概率梯度；保留预算超限错误 |
+| T42 | 拒绝超宽测量、旋转基、shots、有损概率及 Rewind 概率梯度；保留预算超限错误 |
+| T43 | 概率 Jacobian、JVP、VJP 与独立 oracle 对照；混合测量、联合执行及空槽位 |
+| T44 | 小规模 Pauli 和方差与 default.qubit/default.mixed 对照；恒等偏置、混合结果、有限项数及资源边界 |
 
 额外关键 fixture：`RY(θ)|0⟩` 的 Z 期望值 cosθ、梯度 -sinθ；`RX(θ)|0⟩` 的 Y 期望值 -sinθ；Bell state XX=1、YY=-1、ZZ=1；共享变量 `RY(x); RY(x)` 的 Z 梯度 -2sin(2x)。测试近似 VJP 不误用合并 observable。有限差分对照固定 mask 时，应同时确保 ±h 两侧 mask 相同，否则此测试不能证明 local gradient 错误。
 
@@ -594,7 +602,7 @@ P0 性能验收：至少完成单线程和多线程报告；C++ 核心与 Python
 | M5 | 并行、融合/归并优化、内存复用 | T32–T34；无数值退化；性能报告 | 2–4 周 |
 | M6 | 发布候选、轮子、文档、许可与测试矩阵 | T35–T36；全部 P0 验收；已知限制公开 | 1–2 周 |
 | M7 | 固定概率单线退极化与振幅阻尼的解析传播和一阶梯度 | T37–T39；default.mixed 对照；候选数及截断契约一致 | 待估计 |
-| M8 | 小规模计算基概率测量 | T40–T42；保持精确传播、wire 顺序和资源计量契约 | 待估计 |
+| M8 | 小规模计算基概率及其一阶梯度、解析 Pauli 和方差 | T40–T44；保持精确传播、wire 顺序和资源计量契约 | 待估计 |
 
 估计约 3–5 个月量级，取决于并行内核与原生梯度验证；不是承诺排期。M1/M2 可以先将 C++ 作为独立库开发；M3 接口冻结后，M4a/M4b 可在相同传播原语上独立推进。
 
