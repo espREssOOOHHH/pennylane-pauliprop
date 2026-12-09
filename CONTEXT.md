@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-08（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M6 已合入 `develop`（`eb0f9cb`）。M7 在 `feature/20261208-m7-noise` 开发，沿用 `0.0.2` 开发版本。
+更新：2026-12-09（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M7 已合入 `develop`（`5cfae84`）。M8 在 `feature/20261209-m8-probabilities` 开发，沿用 `0.0.2` 开发版本。
 
 ## 阶段与待验收
 
@@ -13,6 +13,7 @@
 | M5 | 已完成最终复审整改 | T32–T34。原生工作区预算、全路径字宽派发、固定顺序并行 VJP、tape 与候选块并行及可复现基准已就绪 |
 | M6 | 已完成发布候选及审查整改 | T35–T36。已实现候选构建、隔离 wheel 检查、许可和双语能力说明。候选矩阵及验收结果见 M6 记录 |
 | M7 | 独立审查整改完成 | T37–T39。退极化、振幅阻尼、对旋转参数的一阶微分和资源边界 |
+| M8 | 解析计算基概率已实现 | T40–T42。每项测量 1–8 个 wire，复用无损传播与资源限制 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
 
@@ -267,3 +268,28 @@ Apple Clang 21.0.0 下 `./scripts/check-core.sh core-test-sanitized core-test-ts
 分别通过 65 项 CTest，无 ASan/UBSan 或 TSan 报告。从本轮 sdist 构建的
 macOS arm64 Release wheel 通过插件冒烟和全部 531 项 pytest，覆盖 Torch 2.15.0
 及非 JIT JAX/JAXlib 0.7.1。远端结果以合入 `develop` 的同一提交对应的 CI 为准。
+
+## M7 WSL2 验收（2026-12-09）
+
+在 Ubuntu 24.04.5 LTS x86_64 / WSL2 对 `5cfae84` 的 Git 源码快照验收。
+Clang 18.1.3、CPython 3.12.3、PennyLane 0.45.1、Catch2 3.16.1。
+由于远端缺少 `clang-scan-deps`，仅在验证构建中设置
+`-DCMAKE_CXX_SCAN_FOR_MODULES=OFF`。在隔离环境从锁定依赖构建并安装 x86_64
+Release wheel，插件冒烟通过。65 项 CTest 与 520 项 pytest 通过，
+11 项可选接口测试跳过。
+
+## M8 解析计算基概率（2026-12-09）
+
+从 `develop` 的 `5cfae84` 开始，将 FR-14 的小规模概率测量作为首个切片。
+设计与边界见 [M8 概率 ADR](docs/adr/2026-12-09_m8-computational-probabilities.md)。
+`tests/test_device_probabilities.py` 覆盖 T40–T42，含 default.qubit、
+default.mixed、512-wire 稀疏电路、混合结果、广播、Tracker 和资源限制。
+方差、其他 FR-14 项及概率梯度待后续定义。
+
+同一 WSL2 工具链从该 feature 工作区另建独立目录与 CPython 3.12.3 环境，
+重新构建并安装 x86_64 Release wheel。隔离插件冒烟与 532 项 pytest 通过，
+11 项可选接口测试跳过。原有 C++ 传播实现沿用 M7。
+
+本机 macOS arm64 / LLVM 23.1.6 / CPython 3.13.18 / PennyLane 0.45.1
+的完整质量门禁通过 65 项 CTest、532 项 pytest（11 项可选接口跳过）、
+静态检查、Julia fixture、VQE 与 Release benchmark 冒烟。

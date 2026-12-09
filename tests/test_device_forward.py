@@ -33,8 +33,8 @@ def test_unsupported_shots_and_measurements_fail():
     with pytest.raises(ValueError):
         qml.device("pauliprop.cpu", wires=1, shots=100)
     device = qml.device("pauliprop.cpu", wires=1)
-    tape = qml.tape.QuantumScript([qml.RX(0.1, wires=0)], [qml.probs(wires=0)])
-    with pytest.raises(ValueError):
+    tape = qml.tape.QuantumScript([qml.RX(0.1, wires=0)], [qml.probs(op=qml.X(0))])
+    with pytest.raises(ValueError, match="computational basis"):
         device.execute((tape,))
 
 

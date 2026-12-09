@@ -69,7 +69,7 @@ Select the sorted forward backend with `storage="sorted"` and enable parallel ex
 | Limit | Current scope |
 | --- | --- |
 | Devices and states | CPU, up to 512 wires, zero state and computational `BasisState` |
-| Measurements | Analytic Pauli expectation values; finite shots, samples, counts, state and density matrices are unsupported |
+| Measurements | Analytic Pauli expectation values and computational-basis probabilities; finite shots, samples, counts, state and density matrices are unsupported |
 | Circuits | Supported gates and decompositions; mid-circuit measurements, arbitrary state preparation, and general noise are unsupported |
 | Differentiation | First order; Rewind JVP, higher derivatives, and JAX JIT are unsupported |
 
@@ -80,6 +80,10 @@ rotation parameters in these circuits. Channel probabilities cannot be trained,
 and ApproximateRewind is unavailable for circuits containing a channel.
 PennyLane's QNode and `qml.execute` check the trainable slots of every original
 tape before differentiation. Direct `Device.execute` evaluates forward values.
+
+The M8 development branch supports `qml.probs(wires=[...])` on up to eight
+measured wires per result. Use lossless propagation and `diff_method=None`.
+The first requested wire is the most significant bit of the probability index.
 
 See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
 

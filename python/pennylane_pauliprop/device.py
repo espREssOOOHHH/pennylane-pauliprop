@@ -46,6 +46,7 @@ _DECOMPOSE = {
     "U3",
 }
 _NATIVE_GATES = _CLIFFORD | _ROTATIONS | _PAULI_ROTATIONS | _NOOPS | _NOISE_CHANNELS
+_MAX_PROBABILITY_WIRES = 8
 _STAT_NAMES = (
     "discarded_l1",
     "discarded_l2_squared",
@@ -57,7 +58,7 @@ _STAT_NAMES = (
 
 
 class PauliPropagationDevice(Device):
-    """CPU Pauli propagation for analytic expectation values."""
+    """CPU Pauli propagation for analytic measurements."""
 
     name = "PennyLane Pauli Propagation (CPU)"
 
@@ -245,6 +246,9 @@ class PauliPropagationDevice(Device):
                 if differentiated and self.gradient_semantics == "approximate_rewind":
                     raise ValueError("Approximate Rewind does not support noise channels")
         for measurement in tape.measurements:
+            if isinstance(measurement, qml.measurements.ProbabilityMP):
+                self._validate_probability(measurement, tape, differentiated)
+                continue
             if not isinstance(measurement, qml.measurements.ExpectationMP):
                 raise ValueError("Only analytic expectation measurements are supported")
             if measurement.obs is None or measurement.obs.pauli_rep is None:
@@ -262,6 +266,20 @@ class PauliPropagationDevice(Device):
                 differentiated or qml.math.requires_grad(all_parameters[index])
             ):
                 raise ValueError("trainable observable coefficients are unsupported")
+
+    def _validate_probability(self, measurement, tape, differentiated):
+        if measurement.obs is not None or measurement.mv is not None:
+            raise ValueError("Probabilities require a computational basis wire measurement")
+        if differentiated:
+            raise ValueError("Probability measurements are forward-only; use diff_method=None")
+        if self._lossy:
+            raise ValueError("Probability measurements require lossless propagation")
+        device_wires = self.wires if self.wires is not None else tape.wires
+        width = len(measurement.wires or device_wires)
+        if not 1 <= width <= _MAX_PROBABILITY_WIRES:
+            raise ValueError(
+                f"Probability measurements require between 1 and {_MAX_PROBABILITY_WIRES} wires"
+            )
 
     def supports_derivatives(self, execution_config=None, circuit=None):
         """Report support for first-order native derivatives on eligible tapes."""
@@ -420,6 +438,10 @@ class PauliPropagationDevice(Device):
                     raise ValueError("Circuit exceeds the serialized gate limit")
         observables = []
         for measurement in tape.measurements:
+            if isinstance(measurement, qml.measurements.ProbabilityMP):
+                measured_wires = measurement.wires or wires
+                observables.extend(self._probability_observables(measured_wires, wire_map))
+                continue
             if not isinstance(measurement, qml.measurements.ExpectationMP):
                 raise ValueError("Only analytic expectation measurements are supported")
             if measurement.obs is None:
@@ -457,6 +479,39 @@ class PauliPropagationDevice(Device):
             slots.append(gate_indices[info["op_idx"]])
         return serialized, slots
 
+    @staticmethod
+    def _probability_observables(wires, wire_map):
+        # Subset masks and output bit strings use the first requested wire as MSB.
+        bits = tuple(1 << shift for shift in reversed(range(len(wires))))
+        for mask in range(1, 1 << len(wires)):
+            letters = ["I"] * len(wire_map)
+            for wire, bit in zip(wires, bits, strict=True):
+                if mask & bit:
+                    letters[wire_map[wire]] = "Z"
+            yield [("".join(letters), 1.0)]
+
+    @staticmethod
+    def _forward_measurements(tape, num_wires, native_values):
+        moments = iter(native_values)
+        results = []
+        for measurement in tape.measurements:
+            if not isinstance(measurement, qml.measurements.ProbabilityMP):
+                results.append(next(moments))
+                continue
+            width = len(measurement.wires) or num_wires
+            # All supported gates and channels preserve the identity moment.
+            count = 1 << width
+            probabilities = np.fromiter(
+                (1.0, *islice(moments, count - 1)), dtype=np.float64, count=count
+            )
+            for shift in range(width):
+                pairs = probabilities.reshape(-1, 2, 1 << shift)
+                low, high = pairs[:, 0].copy(), pairs[:, 1].copy()
+                pairs[:, 0] = low + high
+                pairs[:, 1] = low - high
+            results.append(probabilities / count)
+        return results
+
     def _propagation_options(self):
         return self.min_abs_coeff, self.max_weight, self.max_terms, self.max_input_contributions
 
@@ -469,7 +524,7 @@ class PauliPropagationDevice(Device):
             simulations=1,
             executions=1,
             tape_executions=1,
-            native_propagations=len(values),
+            native_propagations=len(stats),
             native_gate_count=len(serialized[2]),
             results=self._measurements(values),
             resources=tape.specs["resources"],
@@ -522,13 +577,13 @@ class PauliPropagationDevice(Device):
         )
         results = []
         for tape, arguments, result in self._run_tape_jobs(jobs, len(tapes), kernel):
+            native_values = result[0] if tracker_active else result
+            values = self._forward_measurements(tape, arguments[0], native_values)
             if tracker_active:
-                values, raw_stats, peak = result
+                _, raw_stats, peak = result
                 self._record_execution(
                     tape, arguments, values, raw_stats, peak_workspace_bytes=peak
                 )
-            else:
-                values = result
             results.append(self._measurements(values))
         if self.tracker.active:
             self.tracker.update(batches=1, batch_len=len(results))
