@@ -1,6 +1,98 @@
 # PennyLane PauliProp
 
-English | [简体中文](README.zh-CN.md)
+简体中文 · [English](#english)
+
+## 项目背景
+
+PennyLane PauliProp 是一个在 CPU 上计算量子电路解析期望值的模拟器。项目参考 [PauliPropagation.jl](https://github.com/SparqleSim/PauliPropagation.jl) 的稀疏 Pauli 传播方法，通过 `pauliprop.cpu` 设备接入 PennyLane。C++ 核心可独立于 Python 和 Julia 运行。
+
+该方法把观测量表示为带权 Pauli 词之和，并在 Heisenberg 绘景中逆序遍历电路。每一步用门的共轭作用更新 Pauli 词，归并相同项，再按需截断。对于计算基初态，含 X 或 Y 的项贡献为零，其余项的符号由 Z 因子与初态共同决定。计算开销取决于传播过程中生成和保留的项数。
+
+```mermaid
+flowchart LR
+    A["电路与 Pauli 观测量"] --> B["逆序遍历电路门"]
+    B --> C["共轭更新 Pauli 项"]
+    C --> D["归并相同项"]
+    D --> E["按需截断"]
+    E -->|还有门| B
+    E -->|传播完成| F["在计算基初态上取期望"]
+```
+
+## 安装
+
+在 [v0.0.2 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2)
+下载与你的 CPython 版本和平台匹配的 wheel，然后运行：
+
+```sh
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install ./pennylane_pauliprop-0.0.2-cp313-cp313-macosx_15_0_arm64.whl
+```
+
+这条示例适用于 macOS 15+、Apple Silicon 和 CPython 3.13。正式 wheel 覆盖
+CPython 3.12–3.14 的 Linux x86_64（glibc 2.28+）和 macOS 15+ arm64。
+设备运行无需 Julia。[安装教程](docs/2026-12-09_installation.md)包含
+选包、校验、源码构建及首次运行步骤。
+
+## Python 用法
+
+下面的原生梯度示例需要 v0.0.2。使用 v0.0.1 时，将装饰器中的选项改为 `diff_method="parameter-shift"`。
+
+```python
+import pennylane as qml
+
+dev = qml.device("pauliprop.cpu", wires=["control", "target"])
+
+@qml.qnode(dev, diff_method="device")
+def circuit(theta):
+    qml.RY(theta, wires="control")
+    qml.CNOT(wires=["control", "target"])
+    return qml.expval(qml.Z("target"))
+
+angle = qml.numpy.array(0.4, requires_grad=True)
+print(circuit(angle))            # 0.921060994...
+print(qml.grad(circuit)(angle))  # -0.389418342...
+```
+
+- **解析期望值。** 支持全零初态、初始 `BasisState`、实系数 Pauli 和、多测量和前向参数广播。
+- **门支持。** 支持 Clifford 门以及 `PauliRot`、`MultiRZ`、`IsingXX/YY/ZZ` 等原生 Pauli 旋转。支持的复合门会分解为原生门。
+- **精确与截断模式。** 默认精确传播。设置 `min_abs_coeff` 或 `max_weight` 可开启截断。通过 PennyLane 的 tracker 可查看每项测量的传播统计。
+- **一阶导数。** 无损模式的 `diff_method="device"` 和 `"best"` 提供原生 Jacobian、JVP、VJP，支持广播参数。无损模式也支持 PennyLane 的 parameter-shift 与有限差分。开启截断后，使用 `diff_method="device"` 并显式设置 `gradient_semantics="local_truncated"` 可求当前保留分支的导数。 `"approximate_rewind"` 提供估计 Jacobian 和 VJP。有损有限差分需设置 `allow_approximate_finite_diff=True`。
+
+非 JIT 的 JAX 可以对 Rewind 返回的估计 Jacobian 做框架内乘积，请保持 `device_vjp=False`。传播和梯度资源限制通过设备构造参数设置。
+
+设置 `storage="sorted"` 可选用有序向量前向后端，设置 `threads=4` 可并行执行 tape、测量或大型前向候选块。默认为 Hash 和单线程。用 `max_workspace_bytes` 限制每条 tape 的原生工作区。原生只读门和 wire 表示按输入存储计量。Tracker 的 `peak_workspace_bytes` 提供实测峰值。设置预算时应给并行分配重叠留出余量。
+
+| 限制 | 当前范围 |
+| --- | --- |
+| 设备与初态 | CPU、最多 512 wires，支持全零初态和计算基 `BasisState` |
+| 测量 | 解析 Pauli 期望值、计算基概率和 Pauli 和方差；暂不支持有限 shots、samples、counts、态矢量及密度矩阵 |
+| 电路 | 支持列出的门及分解；暂不支持中途测量、任意初态准备及通用噪声 |
+| 微分 | 一阶梯度；暂不支持 Rewind JVP、高阶微分和 JAX JIT |
+
+v0.0.2 在解析电路中支持 `qml.DepolarizingChannel(p, wires=wire)`
+和 `qml.AmplitudeDamping(p, wires=wire)`。概率须为 `[0, 1]` 内的固定实标量。
+原生 Exact 和 LocalTruncated 可对这类电路的旋转参数求导。通道概率不可训练，
+含通道的电路不支持 ApproximateRewind。
+PennyLane 的 QNode 和 `qml.execute` 在求导前检查每条原始 tape 的可训练槽位。
+直接调用 `Device.execute` 只计算前向值。
+
+v0.0.2 支持无损 `qml.probs(wires=[...])`，每项结果最多测量 8 个 wire。
+概率索引的最高位对应请求中的第一个 wire。原生一阶 Jacobian、JVP 和 VJP
+使用 `diff_method="device"`，也可用 PennyLane 的 parameter-shift 或有限差分。
+对最多含 16 项固定实系数 Pauli 和的无损 `qml.var(observable)`，
+请用 `diff_method=None`。
+
+可运行 [VQE 示例](examples/vqe.py) 查看如何使用 parameter-shift 优化电路。
+
+## 软件栈与参考资料
+
+- C++20 核心，使用 CMake 和 nanobind 构建 Python 扩展，使用 scikit-build-core 打包。
+- Python 设备使用 PennyLane 0.45.x 和 NumPy 2，回归测试使用 Catch2 和 pytest。
+- 项目源码采用 [Apache-2.0](LICENSE)。[NOTICE](NOTICE) 记录 wheel 捆绑的组件及 Julia 对照数据来源。
+- 固定使用 PauliPropagation.jl v0.9.2 作数值参考。参见 [Julia 对照数据指南](reference/julia/README.md)、[软件设计规格](docs/SDS.md) 和 [基准测试指南](benchmarks/README.md)。
+
+## English
 
 ## Background
 
@@ -20,38 +112,71 @@ flowchart LR
 
 ## Installation
 
-Use Python 3.12–3.14. Install a compatible wheel from the [GitHub Releases page](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases) if one is available for your platform and Python version.
+Download the wheel that matches your CPython version and platform from the
+[v0.0.2 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2).
+For example, on Apple Silicon with macOS 15+ and CPython 3.13:
 
 ```sh
-python -m pip install ./pennylane_pauliprop-*.whl
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install ./pennylane_pauliprop-0.0.2-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
-To build from source, install a C++20 compiler and CMake 3.25 or newer, then run the following from the source directory. The build backend installs the Python build dependencies.
-
-```sh
-python -m pip install .
-```
+Official wheels cover CPython 3.12–3.14 on Linux x86_64 (glibc 2.28+) and
+macOS 15+ arm64. Julia is unnecessary at runtime. The
+[installation guide](docs/2026-12-09_installation.md#english) covers wheel
+selection, integrity checks, building from source, and a first run.
 
 ## Python usage
+
+The native-gradient example below requires v0.0.2. For v0.0.1, set `diff_method="parameter-shift"` in the decorator.
 
 ```python
 import pennylane as qml
 
 dev = qml.device("pauliprop.cpu", wires=["control", "target"])
 
-@qml.qnode(dev, diff_method=None)
+@qml.qnode(dev, diff_method="device")
 def circuit(theta):
     qml.RY(theta, wires="control")
     qml.CNOT(wires=["control", "target"])
     return qml.expval(qml.Z("target"))
 
-print(circuit(0.4))  # 0.921060994...
+angle = qml.numpy.array(0.4, requires_grad=True)
+print(circuit(angle))            # 0.921060994...
+print(qml.grad(circuit)(angle))  # -0.389418342...
 ```
 
 - **Analytic expectation values.** Supports the zero state and initial `BasisState`, real Pauli sums, multiple measurements, and forward parameter broadcasting.
 - **Gate support.** Includes Clifford gates and native Pauli rotations such as `PauliRot`, `MultiRZ`, and `IsingXX/YY/ZZ`. Supported composite gates are decomposed into the native set.
 - **Exact and truncated modes.** Exact propagation is the default. Set `min_abs_coeff` or `max_weight` to enable truncation. PennyLane's tracker exposes per-measurement propagation statistics.
-- **First derivatives.** Exact mode supports PennyLane's parameter-shift and finite-difference transforms. Lossy mode supports finite differences with `allow_approximate_finite_diff=True`. The device supports analytic shots only. Native derivatives, broadcasted-parameter gradients, sampling, and noise are outside the current feature set.
+- **First derivatives.** In lossless mode, `diff_method="device"` or `"best"` provides native Jacobians, JVPs, and VJPs, including broadcasted parameters. PennyLane parameter-shift and finite differences are also available. With truncation enabled, use `diff_method="device"` and `gradient_semantics="local_truncated"` to differentiate the selected branch, or `"approximate_rewind"` for estimated Jacobians and VJPs. Finite differences with truncation require `allow_approximate_finite_diff=True`.
+
+For non-JIT JAX with Rewind, keep `device_vjp=False` so PennyLane can multiply the estimated Jacobian. Set propagation and gradient limits on the device constructor.
+
+Select the sorted forward backend with `storage="sorted"` and enable parallel execution with `threads=4`. Use `max_workspace_bytes` to limit native scratch per tape. The read-only native gate and wire representation counts as input storage. PennyLane Tracker reports its peak as `peak_workspace_bytes`. Leave headroom for parallel allocation overlap when setting the cap. The defaults are Hash and one thread.
+
+| Limit | Current scope |
+| --- | --- |
+| Devices and states | CPU, up to 512 wires, zero state and computational `BasisState` |
+| Measurements | Analytic Pauli expectation values, computational-basis probabilities, and Pauli-sum variance; finite shots, samples, counts, state and density matrices are unsupported |
+| Circuits | Supported gates and decompositions; mid-circuit measurements, arbitrary state preparation, and general noise are unsupported |
+| Differentiation | First order; Rewind JVP, higher derivatives, and JAX JIT are unsupported |
+
+v0.0.2 supports `qml.DepolarizingChannel(p, wires=wire)`
+and `qml.AmplitudeDamping(p, wires=wire)` in analytic circuits. Use a fixed real
+scalar probability in `[0, 1]`. Native Exact and LocalTruncated gradients differentiate
+rotation parameters in these circuits. Channel probabilities cannot be trained,
+and ApproximateRewind is unavailable for circuits containing a channel.
+PennyLane's QNode and `qml.execute` check the trainable slots of every original
+tape before differentiation. Direct `Device.execute` evaluates forward values.
+
+v0.0.2 supports lossless `qml.probs(wires=[...])` on up to
+eight measured wires per result. The first requested wire is the most significant
+bit of the probability index. Use `diff_method="device"` for native first-order
+Jacobian, JVP and VJP, or use PennyLane parameter-shift or finite differences.
+For lossless `qml.var(observable)` with up to 16 fixed real Pauli terms, use
+`diff_method=None`.
 
 See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
 
@@ -59,4 +184,5 @@ See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
 
 - C++20 core, CMake and nanobind for the Python extension, and scikit-build-core for packaging.
 - PennyLane 0.45.x and NumPy 2 for the Python device, with Catch2 and pytest for regression tests.
+- The project source uses [Apache-2.0](LICENSE). The [NOTICE](NOTICE) records bundled components and the provenance of Julia reference data.
 - PauliPropagation.jl v0.9.2 is the pinned numerical reference. See the [Julia fixture guide](reference/julia/README.md), [software design specification](docs/SDS.md), and [benchmark guide](benchmarks/README.md).

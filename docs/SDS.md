@@ -5,10 +5,9 @@
 | 文档属性 | 值 |
 |---|---|
 | 文档编号 | PP-SDS-001 |
-| 版本 | 0.1.1-draft |
-| 日期 | 2026-12-04 |
-| 软件版本 | 0.0.1 |
-| 状态 | Proposed — 待 PoC 验证及设计评审 |
+| 版本 | 0.1.7-draft |
+| 日期 | 2026-12-08 |
+| 软件版本 | 0.0.2 |
 | 项目暂定名 | `pennylane-pauliprop` |
 | C++ 核心库 | `libpauliprop` |
 | Device 名称 | `pauliprop.cpu` |
@@ -16,7 +15,7 @@
 | PennyLane 兼容基线 | 0.45.1 |
 | 最低 C++ 标准 | C++20 |
 
-> 本文为工程设计契约，不是已实现的软件说明。MUST/必须表示验收要求，SHOULD/应表示推荐设计，MAY/可表示可选扩展。P0 为 v0.1 正式验收范围，P1 为下一阶段，P2 为探索或远期。接口草图用于描述语义；已发布的使用范围见 [项目说明](../README.zh-CN.md)。重要设计修订记录在 [adr/](adr/)。本文件是唯一维护中的 SDS。
+> 本文为工程设计契约，不是已实现的软件说明。MUST/必须表示验收要求，SHOULD/应表示推荐设计，MAY/可表示可选扩展。P0 为 v0.1 正式验收范围，P1 为下一阶段，P2 为探索或远期。接口草图用于描述语义；实际实现与验证状态见 [develop 分支的 CONTEXT.md](https://github.com/espREssOOOHHH/pennylane-pauliprop/blob/develop/CONTEXT.md)。重要设计修订记录在 [adr/](adr/)。本文件是唯一维护中的 SDS。
 
 ## 1. 目标、范围与成功标准
 
@@ -42,8 +41,8 @@
 | FR-10 | 多 observable、共享参数、梯度返回结构及 Autograd/JAX/Torch 接入测试 | P0 | T29–T31 |
 | FR-11 | CPU 多线程、工作区复用与稳态性能测试 | P0 | T32–T34 |
 | FR-12 | 安装包、CI、用户文档、许可证与来源记录 | P0 | T35–T36 |
-| FR-13 | 非幺正 PTM/noise channel 及其 Forward/Cached Reverse 梯度 | P1 | 扩展测试 |
-| FR-14 | 小规模 probs/var、FP32、checkpointing、sharded storage | P1 | 扩展测试 |
+| FR-13 | 非幺正 PTM/noise channel 及其 Forward/Cached Reverse 梯度 | P1 | T37–T39（固定概率单线通道） |
+| FR-14 | 小规模 probs/var、FP32、checkpointing、sharded storage | P1 | T40–T44（解析计算基概率、概率一阶梯度、Pauli 和方差）；其余待扩展 |
 | FR-15 | GPU、Monte Carlo、symbolic surrogate、梯度感知截断、高阶导数 | P2 | 独立提案 |
 
 ### 1.3 非目标
@@ -145,7 +144,7 @@ struct Truncation {
 struct ResourceLimits {
     std::optional<std::size_t> max_terms;
     std::optional<std::size_t> max_input_contributions;
-    std::optional<std::size_t> max_workspace_bytes; // M5; rejected by M2/M3
+    std::optional<std::size_t> max_workspace_bytes; // native live scratch bytes per tape
 };
 struct Options {
     Storage storage = Storage::Auto;
@@ -219,11 +218,20 @@ PauliRotation 分支最多产生两项；Clifford 为带符号的置换，一项
 
 ### 6.2 门支持表
 
-| P0 原生 | P0 经 PennyLane 分解 | P1/P2 或拒绝 |
+| 原生 | 经 PennyLane 分解 | 后续范围或显式拒绝 |
 |---|---|---|
 | X,Y,Z,H,S,S†,CNOT,CY,CZ,SWAP | Rot,U1/U2/U3,PhaseShift | 任意 QubitUnitary（P1 小规模 PTM） |
 | RX,RY,RZ,PauliRot,MultiRZ,IsingXX/YY/ZZ | CRX/CRY/CRZ、Toffoli、CSWAP（支持分解时） | 任意不可合法分解门 |
-| Identity,GlobalPhase,T,T†,SX,SX†（固定角/Clifford） | Adjoint、Controlled 的受支持分解 | 噪声、Reset、MCM |
+| Identity,GlobalPhase,T,T†,SX,SX†（固定角/Clifford） | Adjoint、Controlled 的受支持分解 | Reset、MCM 显式拒绝 |
+| 固定概率 DepolarizingChannel、AmplitudeDamping（M7） | — | 其他噪声通道显式拒绝 |
+
+固定概率通道采用对应 Kraus 算子的 Heisenberg 对偶映射，只修改目标 wire
+的局部 Pauli 因子。两类通道均保持 I。退极化对 X/Y/Z 乘以 `1 - 4p/3`。
+振幅阻尼对 X/Y 乘以 `sqrt(1 - p)`，将 Z 映射为 `(1 - p)Z + pI`。
+概率必须为 [0, 1] 内的有限实标量，通道概率不广播；每个通道占一个 Apply → Merge →
+Truncate 步骤，含概率为零的通道。零系数分支不计入候选，恒等分支保留
+其他 wire 的因子。Hash 和 Sorted 均在候选分配前执行 `max_terms` 检查。
+设计取舍见 [M7 噪声 ADR](adr/2026-12-08_m7-single-wire-noise.md)。
 
 只接受分解后的原生集合，递归深度及门数应受限；分解必须保留参数链式关系。若上游门无法分解到该集合，预处理拒绝。物理初态仅允许开头单个 BasisState（允许作用于子集，其他 wires 为零），不允许中途初始化。
 
@@ -231,7 +239,7 @@ PauliRotation 分支最多产生两项；Clifford 为带符号的置换，一项
 
 每个门之后，先 merge 再截断。P0 按 `abs(c)<epsilon` 且 epsilon>0 删除，weight 超过 max_weight 删除。恰好等于阈值保留；weight 等于上限保留。阈值为 0、max_weight=None 即无损模式。初始 observable 不主动截断（零门电路需得到原期望值）；该决策若与 Julia 某些路径不同，基准须注明。
 
-M2 的 `max_terms` 限制初始 canonical 非零词数及每门非零 pre-merge 候选数；初始重复贡献可在归并前超过此数，并不受物理分配上限保护。`max_input_contributions` 单独限制原始 observable 贡献数，含重复及相消项；零值禁止任何原始贡献。传播在构建初始 sum 前检查贡献数和字节乘法溢出，门展开在候选分配前检查 `max_terms`。`max_workspace_bytes` 的真实全工作区计量留待 M5，M2 对任何设置显式拒绝；不得称其已生效。未来内存预算须包含当前项、快照、候选、排序、梯度与线程工作区。top-K 为 P1，有明确 tie-breaker 才能引入。
+M2 的 `max_terms` 限制初始 canonical 非零词数及每门非零 pre-merge 候选数；初始重复贡献可在归并前超过此数，并不受物理分配上限保护。`max_input_contributions` 单独限制原始 observable 贡献数，含重复及相消项；零值禁止任何原始贡献。传播在构建初始 sum 前检查贡献数和字节乘法溢出，门展开在候选分配前检查 `max_terms`。M5 的 `max_workspace_bytes` 按 tape 限制原生工作区的实时分配字节，包括解析后的 observable、当前项、快照、候选、排序、梯度缓存和线程工作缓冲。预算前置于原生分配，超限显式报错。top-K 为 P1，有明确 tie-breaker 才能引入。
 
 误差诊断：每步去掉的系数向量 d_t，在酉传播下 `|f-f̃| ≤ Σ_t ||d_t||_1`（使用 Pauli 算符范数为 1 和酉共轭保持范数；不含浮点误差）。记录 `discarded_l1`、`discarded_l2_squared`（统计而非普适误差界）、`peak_terms`、`generated_terms`、`merged_terms`、`discarded_terms`。该界只针对期望值，不提供梯度误差保证。不要为获得看似物理的输出而 clamp expectation 到 [-1,1]；近似可能违反原算符谱界，应如实返回并提供诊断。
 
@@ -311,9 +319,9 @@ for t=L..1:
 return f, g, diagnostics
 ```
 
-这是算法草案，不宣称逐行等价于 Julia。具体 dual support 与截断细节必须在 M4 使用固定源码版本逐步比对。可用 `M'_t M_t^T` 的生成元作用直接计算内积，不显式构造导数算符；Hash backend 查表，Sorted backend 首版二分，后续 galloping/分段归并。梯度记录使用物理 gate slot 而非循环索引。
+M4 的 Rewind 在最终算符 support 上初始化 dual，按逆门传播，再与同一步重建算符的保留 support 取交集。零系数阈值保留结构零词，正阈值按重建后的系数与权重筛选。数值对照与调度差异见 [M4 微分 ADR](adr/2026-12-05_m4-native-gradients.md)。可用 `M'_t M_t^T` 的生成元作用直接计算内积，不显式构造导数算符；Hash backend 查表，Sorted backend 首版二分，后续 galloping/分段归并。梯度记录使用物理 gate slot 而非循环索引。
 
-**精确性门槛：** 零系数、相消、特殊角及结构性 support 若未通过数学审查和 T21–T28，不得将 Rewind 声明为 Exact；v0.1 默认仅提供 ApproximateRewind。若显式要求 `gradient_engine=rewind` 且 `gradient_semantics=exact`，应报不支持，而不是静默返回估计梯度。auto 选 Cached Reverse，预算不足报错并建议用户显式选择近似配置。Rewind 不支持 noise/reset。两遍 gate applications 是算法层面描述，实际项增长和峰值内存不保证只有一次传播的两倍。
+**精确性门槛：** 零系数、相消、特殊角及结构性 support 若未通过数学审查和 T21–T28，不得将 Rewind 声明为 Exact；M4 仅将 Rewind 暴露为 ApproximateRewind。若显式要求 `gradient_engine=rewind` 且 `gradient_semantics=exact`，应报不支持，而不是静默返回估计梯度。auto 在 Exact/LocalTruncated 选择 Cached Reverse；只有显式选择 ApproximateRewind 才执行 Rewind。梯度预算不足时报资源异常。Rewind 不支持 noise/reset。两遍 gate applications 是算法层面描述，实际项增长和峰值内存不保证只有一次传播的两倍。
 
 ### 7.5 Jacobian、VJP、JVP
 
@@ -323,7 +331,7 @@ return f, g, diagnostics
 
 ### 8.1 Python 公共 API
 
-M3 当前可执行接口：
+M4 的一阶梯度用法：
 
 ```python
 import pennylane as qml
@@ -334,16 +342,18 @@ dev = qml.device(
     max_terms=None, max_input_contributions=None,
 )
 
-@qml.qnode(dev, diff_method="parameter-shift")
+@qml.qnode(dev, diff_method="device")
 def circuit(theta):
     qml.RY(theta, wires=0)
     qml.CNOT(wires=[0, 1])
     return qml.expval(qml.Z(1))
 ```
 
-有损模式仅在 `allow_approximate_finite_diff=True` 且 `diff_method="finite-diff"` 时允许梯度；纯前向可设置 `diff_method=None`。`max_workspace_bytes` 在 Device 构造时显式拒绝。C++ 核心提供的 `max_weight`、`max_terms`、`max_input_contributions` 现由 Device 转发；它们是词数/权重约束，不是完整 RSS 上限。`storage`、`threads`、`gradient_engine`、`gradient_semantics`、原生 `device` 梯度等为后续阶段设计，当前构造函数不接受。M4/M5 的目标接口须随对应里程碑验证后另行公开。
+无损模式下 `diff_method="best"` 默认使用原生设备梯度。截断下使用 `diff_method="device"` 时，必须显式设置 `gradient_semantics="local_truncated"` 或 `"approximate_rewind"`。纯前向可设置 `diff_method=None`；有损有限差分须设置 `allow_approximate_finite_diff=True`。
 
-设备接受固定 wires 或从 tape 推导动态 wires，统一映射为内部连续索引，并在传播前检查原始 tape 所有 wires；拒绝超过 512 wires。只接受开头单个 BasisState、解析 expectation 和已支持的 Pauli observable。原始可微 tape 上的训练 observable 系数在梯度展开前拒绝；固定实系数允许。未知操作/测量、有限 shots、噪声与中途测量显式拒绝。
+`gradient_engine` 接受 `"auto"`、`"cached_reverse"`、`"rewind"`，引擎和语义不兼容时构造失败。JVP 固定走 Forward AD。 `max_gradient_terms` 默认 1,000,000，限制 Cached Reverse 保存的 primal/结构词条和当前结构 support、Forward AD 每步归并容器的不同 tangent 键（包括尚未清理的相消零键），以及 Rewind 每步结构 support。传入零 cotangent 时，VJP 仍按同样的每测量预算执行。设备资源由构造参数设置，非空 `ExecutionConfig.device_options` 将被拒绝。它按词条计数。`max_workspace_bytes` 独立限制原生工作分配，两种上限同时生效。 `max_weight`、`max_terms`、`max_input_contributions` 继续转发至传播核心。
+
+设备接受固定 wires 或从 tape 推导动态 wires，统一映射为内部连续索引，并在传播前检查原始 tape 所有 wires；拒绝超过 512 wires。只接受开头单个 BasisState，测量支持 Pauli observable 的解析期望值及 §8.4 的计算基概率和 Pauli 和方差。可训练 observable 系数在梯度展开前拒绝；固定实系数允许。未知操作/测量、有限 shots、不受支持的通道与中途测量显式拒绝。
 
 ### 8.2 Device 方法
 
@@ -369,16 +379,20 @@ class PauliPropagationDevice(Device):
 
 `ExecutionConfig` 应用不可变更新；明确 `gradient_method`, `use_device_gradient`, `use_device_jacobian_product`, `grad_on_execution` 和 `derivative_order` 的兼容组合。仅对真实支持的原生 `device` 一阶导数返回 True；`best` 由 config 解析成支持的 device 路径；parameter-shift/finite-diff 留给 PennyLane gradient transforms，不返回 native True。对 unsupported `backprop/adjoint`（名称不等于本项目 Rewind）、higher-order、shots 或不可分解 tape 返回 False 或在配置时明确失败。对 approximate_rewind，JVP 不等于该估计 Jacobian 的乘积，首版 `supports_jvp=False`；若用户显式请求不支持的 JVP，拒绝，不能替换成另一数学目标。原生设备 VJP 和 Jacobian 的语义须一致。
 
-### 8.2.1 M3 梯度能力与近似日程（冻结前契约）
+### 8.2.1 M4 梯度能力与近似日程
 
-M3 固定支持 PennyLane `>=0.45.1,<0.46`；超出范围需另行验证并修改依赖约束。M3 没有原生 Jacobian/JVP/VJP，`supports_derivatives`/`supports_jvp`/`supports_vjp` 对原生请求均返回 False，`compute_derivatives` 不可用。`best` 在精确模式交给 PennyLane 的可用 transform 路径，不解析为尚未实现的 `device`。
+支持 PennyLane `>=0.45.1,<0.46`。原生 API 提供 Jacobian、JVP 与 VJP 及相应的联合执行接口。
 
-| 执行模式 | M3 可用梯度 | 拒绝 |
-|---|---|---|
-| 无损（阈值 0、无 weight 截断） | PennyLane 管理的 parameter-shift、finite-diff；`best` 选择实际可用路径 | 原生 `device`、backprop、adjoint、二阶及原生 JVP/VJP |
-| 有损 | 仅显式 opt-in 的 finite-diff，微分目标为相同序列化日程的近似 forward 函数 | `best`、parameter-shift、原生 `device` 及未声明目标的梯度请求 |
+| 执行模式 | 梯度 |
+|---|---|
+| 无损，默认 Exact | `best`、`device` 使用原生一阶梯度；可显式选 parameter-shift、finite-diff |
+| LocalTruncated | 显式 `device`，使用每项测量各自前向的固定 mask |
+| ApproximateRewind | 显式选择该语义，支持原生 Jacobian 与 VJP；查询 JVP 返回 False |
+| 有损有限差分 | 显式 `finite-diff` 且设置 `allow_approximate_finite_diff=True` |
 
-M3 当前以受限递归分解后、送入 native 的有序门序列作为近似函数的规范日程；每个受支持门执行 Apply→Merge→Truncate。保留可训练零角度 rotation；不私自合并/消除门，也不将 Hamiltonian 拆成分别截断的测量。PennyLane 自身分解产生的日程需在同一 tape 内确定，参数链式关系由 PennyLane transforms 管理。实际 Device 通过公开 `qml.device`/QNode 测试逐项验证此表。PennyLane 0.45.1 对广播参数的 gradient transform 返回 NotImplementedError，M3 当前显式保持该限制；广播前向已支持。
+有损传播拒绝 `best` 和 parameter-shift。 JAX 显式请求 `device_vjp=True` 时，PennyLane 的设备乘积路径也需要原生 JVP，因此 Rewind 会拒绝此组合。`device_vjp=False` 时，JAX 可对返回的估计 Jacobian 做框架内乘积。Autograd 和 Torch 的反向路径可继续使用 Rewind 原生 VJP。近似梯度沿 M3 确立的有序序列化门日程执行；保留可训练零角度 rotation。导数接口在 tracker 中记录每个测量的前向 `near_truncation_boundary`。`rewind_stats` 描述逆向重建算符的传播和截断。联合执行还记录前向 `pauli_stats`、`executions` 和 `native_propagations`。单独求导内部执行的 primal sweep 计入导数调用，执行计数仅记录对外执行。批次异常保留已完成 tape 的 tracker 记录，调用不返回部分结果。
+
+原生路径在广播展开前保留参数类型并完成受限分解，在数值序列化时校验旋转及 GlobalPhase 的有限标量参数，并交由 PennyLane 计算经典链式关系。显式 parameter-shift 下广播参数梯度仍受 PennyLane 0.45.1 的 transform 限制。手动使用低层 Device 导数时，参数坐标为预处理后的 tape slots。含支持通道的电路可对旋转参数使用 Exact 或 LocalTruncated 的 Jacobian、JVP 与 VJP。梯度沿同一稀疏线性映射传播，Cached Reverse 通过该映射取转置作用。训练态制备、observable 系数、噪声概率、二阶梯度与含通道的 Rewind 显式拒绝。
 
 ### 8.3 Preprocessing pipeline
 
@@ -396,17 +410,44 @@ validate_shots / mcm / wires
 
 Observable 使用 PennyLane Pauli representation，允许实系数 PauliWord、Sum、Prod、SProd、Hamiltonian；拒绝 `pauli_rep=None` 或无法安全转换的 observable，拒绝可训练系数。Hadamard 若能转换为固定实系数 X/Z 组合可支持。每个测量的 PauliSum 先 canonicalize 再传播。近似模式不自动将多个测量合并或先拆 Hamiltonian 再分别传播；两者会改变截断程序。
 
-M3 在配置阶段验证框架传入的原始 tape，在序列化阶段再次检查输入并进行数值 lowering。PennyLane 0.45.1 的 `qml.execute` 配置钩子只收到批次首个 tape；低层微分调用者须对每个原始 tape 调用 `setup_execution_config(config, tape)`，并在 `trainable_params` 中只声明实际需要微分的参数。手动调用梯度 transform 也遵循此前置检查。纯前向执行允许普通数值 observable 系数。有限差分仅支持 `n=1`，并允许更高精度的 `approx_order`；有损 opt-in 必须为布尔值。
+PennyLane 0.45.1 的 `qml.execute` 配置钩子只收到批次首个 tape。
+原生梯度在 lowering 前校验每条原始 tape。parameter-shift 和 finite-diff 在各自的
+外层梯度展开前校验每条原始 tape，保留 PennyLane 自身的展开与梯度规则。
+直接调用 `Device.execute` 只计算前向值，接受已数值化的 tape，不按原始
+可训练槽位解释梯度配置。手动运行 PennyLane 梯度 transform 的调用方须先对
+每条原始 tape 调用 `setup_execution_config(config, tape)` 并明确 `trainable_params`。
+有限差分仅支持 `n=1`，允许更高精度的 `approx_order`；有损 opt-in 必须为布尔值。
 
 PauliRot、MultiRZ 和 IsingXX/YY/ZZ 各映射为一个原生传播步骤。U1/U2/U3 使用受限分解。Python 的 `max_input_contributions` 逐测量限制 PennyLane 已生成的 PauliSentence 条目数，不约束源表达式构造或总内存。Tracker 的 `executions` 和 `simulations` 均以 tape 计数；`native_propagations` 以测量计数，`native_gate_count` 为每次 tape 序列化的门数，`resources` 描述进入设备的逻辑 tape。
 
 ### 8.4 输入输出形状（analytic、已展开 tape）
 
+M8 支持 `qml.probs(wires=...)` 的无损前向计算，单个测量覆盖 1–8 个
+wire，电路仍可使用最多 512 个 wire。空 wire 列表测量固定设备的全部 wire，
+动态设备则使用 tape 的 wire 顺序；显式请求按给定顺序排列，首个 wire
+是结果索引的最高位。每个非空子集的 Z 串期望独立传播，空集的期望为 1。
+对期望向量执行逆 Walsh–Hadamard 变换得到计算基概率。运算为 FP64，
+保留浮点舍入误差，不做截断、clamp 或重新归一化。旋转参数的一阶梯度
+支持原生 Jacobian、JVP、VJP 及 PennyLane parameter-shift/finite-diff；
+恒等矩的导数为零，VJP 使用概率变换的转置映射。Rewind 概率梯度、
+有限 shots、旋转基概率及有损概率配置显式拒绝。无损前向可使用配置了 Rewind
+的设备。Tracker 的 `results` 返回逻辑测量结果，`native_propagations`
+和 `pauli_stats` 在前向及联合求导时按实际传播的词计量。单独求导时记录
+梯度调用次数及诊断。
+
+无损前向的 `qml.var` 支持至多 16 项的固定实系数 Pauli 和。移除恒等项
+后，传播归一系数的单词及对易积词，重复词只传播一次。由 FP64 矩计算
+协方差，在有理数中积累系数加权结果并统一舍入到 FP64。确定性 Pauli 的
+协方差为零，反对易项的对称积为零。原始 Pauli 和及每个实际传播遵循输入项
+检查，`max_terms` 按每个矩执行，所有矩共享 tape 工作区。超出有限 FP64
+范围报错，下溢按 FP64 舍入。基础传播精度仍为 FP64。方差走
+`diff_method=None`；拒绝有损方差、可训练 observable 和方差梯度。
+
 | 方法 | 单 tape 内结果 | batch 结果 |
 |---|---|---|
-| execute | k=1: scalar；k>1: tuple of scalars | 外层 tuple，顺序与 tape 相同 |
-| compute_derivatives | k=p=1: scalar；k=1,p>1: tuple[p]；k>1,p=1: tuple[k]；k>1,p>1: tuple[k][p] | 外层 tuple |
-| compute_jvp | k=1: scalar；k>1: tuple[k] | 外层 tuple |
+| execute | k=1: scalar 或概率向量；k>1: tuple，元素保持测量顺序 | 外层 tuple，顺序与 tape 相同 |
+| compute_derivatives | 每项测量按参数组织结果。单参数返回标量或概率向量，多参数返回 tuple；多测量再加测量层 | 外层 tuple |
+| compute_jvp | 每项测量返回标量或概率向量；多测量返回 tuple[k] | 外层 tuple |
 | compute_vjp | shape (p,) 的数组 | 外层 tuple |
 | execute_and_compute_* | `(results_batch, derivatives_batch)` | 保持上述各自结构 |
 
@@ -421,7 +462,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pennylane-pauliprop"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = ["pennylane>=0.45.1,<0.46"]
 
 [project.entry-points."pennylane.plugins"]
@@ -434,7 +475,13 @@ dependencies = ["pennylane>=0.45.1,<0.46"]
 
 核心接口建议集中在 `execute_batch`, `jacobian_batch`, `jvp_batch`, `vjp_batch`, `execute_and_jacobian_batch`, `execute_and_vjp_batch`, `execute_and_jvp_batch`。每个接口接收已校验的 IR batch 与 Options；不强制所有 tapes 拥有相同 k/p。结果由 C++ owning buffers 承载，Python 转换后拥有明确 lifetime；不得返回指向复用 workspace 的悬空 view。
 
-nanobind 在转换输入后释放 GIL，纯 C++ 计算期间不触及 Python 对象；输出构建和异常翻译前重新获得 GIL。支持 Python 中多次独立调用，每次独立 workspace。线程数默认 1；P0 优先采用独立 tapes/observables 的并行及按 chunk 的候选生成、确定性 merge；OpenMP 可选，未启用时明确单线程能力。禁止嵌套并行过度订阅。P1 再实现长期 owner 分区的 ShardedPauliSum。确定性模式要求固定合并/归约顺序；不同平台 libm 及浮点舍入不要求 bitwise 一致，但必须满足数值容差。单平台同线程配置重复执行应稳定，跨线程数的数值差异需测试记录。
+nanobind 在转换输入后释放 GIL，纯 C++ 计算期间以拥有输入或在绑定调用期间有效的借用输入为界；输出构建和异常翻译前重新获得 GIL。Python 可并发发起独立调用，每次独立持有工作区和结果。设备 tracker 的计数对象不用于并发写入。
+
+设备构造参数 `storage="hash"|"sorted"` 控制独立前向，原生微分使用 Hash。前向和微分按物理宽度选择 1/2/4/8 个 limbs。Sorted 前向采用事务式批量归并并交替复用词条向量。默认 Hash 与单线程。
+
+`threads` 控制一次执行的并行层级。没有活动 tracker 的多 tape 调度以 tape 分配线程。单 tape 以内优先按测量并发，单测量的大型独立前向可按连续候选块生成。不同层级不嵌套启用。候选块按输入顺序归并，梯度 VJP 使用最多 `threads` 行的窗口并按测量顺序加权累加。输出及异常按输入顺序处理。带 tracker 的多 tape 调用按 tape 依次记录，保留已完成 tape 的记录。相同后端、字宽和线程配置的数值顺序固定，跨后端的浮点诊断按容差比较。
+
+`max_workspace_bytes` 的作用域为每个 native tape。并发测量和块级候选共享该 tape 的计量对象。多个 tape 各有独立预算。计量覆盖 native scratch 的实时申请字节，包含已分配容量和分配器收到的请求大小。输入电路表示独立于这项限制，包括已序列化的不可变输入以及 native `BasicCircuit` 的 gate IR 和 Clifford wire 向量。拥有型 API 输出、系统线程栈与运行库内部开销也独立于预算。解析后的 observable terms 作为工作区计入。Tracker 的 `peak_workspace_bytes` 记录每次 native tape 的实测工作区峰值，分开于进程 RSS。并行分配的实际重叠会改变峰值和临界预算下的通过结果。需要稳定的并发执行时保留预算余量，单次观测的并行峰值不能作为后续调用的通过保证。
 
 错误分类：`InvalidCircuit`, `UnsupportedOperation`, `UnsupportedMeasurement`, `UnsupportedGradient`, `ResourceLimitExceeded`, `NumericalError`。在 bindings 映射为明确 Python 异常；公开消息含 gate/tape index 或资源统计，但不包含无关用户数据。禁止 fast-math 默认开启；ASan/UBSan/TSan（支持时）覆盖相位、宽位移、排序归并、并发和生命周期。
 
@@ -457,7 +504,7 @@ pennylane-pauliprop/
 │   │   ├── ir/           # operation, circuit, observable, options
 │   │   ├── kernels/      # Clifford, rotation
 │   │   ├── propagation/  # engine, overlap, truncate, stats
-│   │   ├── diff/         # forward, cached_reverse, rewind
+│   │   ├── differentiation/  # forward, cached reverse, rewind
 │   │   └── runtime/      # batch, workspace, results
 │   ├── src/
 │   ├── bindings/
@@ -479,7 +526,7 @@ CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module
 
 ## 11. 测试计划与验收矩阵
 
-数值对照 `default.qubit` / 独立 dense matrices（小规模），Julia v0.9.2（同 gate、角度、截断、初态），噪声后续对照 `default.mixed`。随机测试固定 seed，保存失败 fixture。FP64 初始容差：小型无损电路 expectation atol=1e-10, rtol=1e-9；解析梯度 atol=1e-9, rtol=1e-8。深电路按误差累积与规模重新评审，不自动放宽测试；有限差分用独立 h sweep（如 1e-3…1e-7），不以单个 h 作为精确 oracle。
+数值对照 `default.qubit` / 独立 dense matrices（小规模），Julia v0.9.2（同 gate、角度、截断、初态），固定噪声对照 `default.mixed` 及解析端点。随机测试固定 seed，保存失败 fixture。FP64 初始容差：小型无损电路 expectation atol=1e-10, rtol=1e-9；解析梯度 atol=1e-9, rtol=1e-8。深电路按误差累积与规模重新评审，不自动放宽测试；有限差分用独立 h sweep（如 1e-3…1e-7），不以单个 h 作为精确 oracle。
 
 | ID | 测试 / 验收条件 |
 |---|---|
@@ -501,7 +548,7 @@ CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module
 | T16 | `pip install` 后 `qml.device('pauliprop.cpu')` 成功 |
 | T17 | tape 批次、广播展开、不同 k/p、单 tape、空参数/空 batch |
 | T18 | Rot/controlled 等门分解后的数值与经典链式法则 |
-| T19 | shots、noise、MCM、可训练 observable、不可分解门拒绝 |
+| T19 | shots、不受支持的 noise、MCM、可训练 observable、不可分解门拒绝 |
 | T20 | `parameter-shift`、`finite-diff` 在 exact 模式对照 default.qubit；近似模式策略验证 |
 | T21 | `RX(θ); expval(Y)` 在 θ=0 得 f=0,g=-1；所有梯度路径不能误判 exact |
 | T22 | 多门系数相消后的非零导数；结构性零词保留 |
@@ -518,7 +565,15 @@ CMake 目标：`pauliprop_core`（不依赖 Python）、`_core`（binding module
 | T33 | ASan/UBSan；支持时 TSan；GIL 并发与生命周期 |
 | T34 | 可复现 benchmark 生成原始 JSON/CSV，不要求所有 workload 加速 |
 | T35 | 干净 wheel 环境无 Julia；Linux/macOS 目标 CI |
-| T36 | 许可证/NOTICE、README 能力表、梯度语义与已知限制 |
+| T36 | 许可证/NOTICE、README 能力表、梯度语义与已知限制；候选目录仅包含声明的产物，每个正式 wheel 的文件名和内部 WHEEL 必须使用同一个指定标签，SHA-256 清单覆盖来源记录和所有分发包 |
+| T37 | 两种固定概率通道的 Heisenberg 映射；Hash/Sorted、概率边界、跨 limb 张量项及多测量与 default.mixed 对照 |
+| T38 | 对含固定通道的电路验证旋转参数的 Exact Jacobian/JVP/VJP，以及有损传播的固定掩码导数 |
+| T39 | 拒绝非法概率、可训练概率、不可逆通道的 Rewind 及不受支持的通道；检验稀疏候选归并、门级截断和工作区资源限制 |
+| T40 | 计算基概率与 default.qubit/default.mixed 对照；固定和动态 wires、边缘化、显式 wire 顺序、512-wire 稀疏电路 |
+| T41 | 混合测量、广播、串/并行与 Tracker 返回结构；Hash/Sorted 共用现有资源检查 |
+| T42 | 拒绝超宽测量、旋转基、shots、有损概率及 Rewind 概率梯度；保留预算超限错误 |
+| T43 | 概率 Jacobian、JVP、VJP 与独立 oracle 对照；混合测量、联合执行及空槽位 |
+| T44 | 小规模 Pauli 和方差与 default.qubit/default.mixed 对照；恒等偏置、混合结果、有限项数及资源边界 |
 
 额外关键 fixture：`RY(θ)|0⟩` 的 Z 期望值 cosθ、梯度 -sinθ；`RX(θ)|0⟩` 的 Y 期望值 -sinθ；Bell state XX=1、YY=-1、ZZ=1；共享变量 `RY(x); RY(x)` 的 Z 梯度 -2sin(2x)。测试近似 VJP 不误用合并 observable。有限差分对照固定 mask 时，应同时确保 ±h 两侧 mask 相同，否则此测试不能证明 local gradient 错误。
 
@@ -551,6 +606,8 @@ P0 性能验收：至少完成单线程和多线程报告；C++ 核心与 Python
 | M4b | Rewind 近似梯度、诊断、上游对照 | T26–T28；论文与固定源码审查；不混淆梯度语义 | 1–2 周 |
 | M5 | 并行、融合/归并优化、内存复用 | T32–T34；无数值退化；性能报告 | 2–4 周 |
 | M6 | 发布候选、轮子、文档、许可与测试矩阵 | T35–T36；全部 P0 验收；已知限制公开 | 1–2 周 |
+| M7 | 固定概率单线退极化与振幅阻尼的解析传播和一阶梯度 | T37–T39；default.mixed 对照；候选数及截断契约一致 | 待估计 |
+| M8 | 小规模计算基概率及其一阶梯度、解析 Pauli 和方差 | T40–T44；保持精确传播、wire 顺序和资源计量契约 | 待估计 |
 
 估计约 3–5 个月量级，取决于并行内核与原生梯度验证；不是承诺排期。M1/M2 可以先将 C++ 作为独立库开发；M3 接口冻结后，M4a/M4b 可在相同传播原语上独立推进。
 

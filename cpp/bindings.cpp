@@ -1,15 +1,24 @@
+#include <pauliprop/detail/ordered_workers.hpp>
+#include <pauliprop/differentiation/gradient.hpp>
 #include <pauliprop/propagation/propagator.hpp>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/string_view.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <memory_resource>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -71,8 +80,9 @@ pauliprop::Pauli pauli_for_char(char value) {
     }
 }
 
-pauliprop::PropagationWord multiwire_generator(std::uint32_t num_wires, const std::string& name,
-                                               const std::vector<pauliprop::Wire>& wires) {
+template <typename Word>
+Word multiwire_generator(std::uint32_t num_wires, const std::string& name,
+                         const std::vector<pauliprop::Wire>& wires) {
     using namespace pauliprop;
     std::string word;
     if (name == "MultiRZ") {
@@ -88,8 +98,8 @@ pauliprop::PropagationWord multiwire_generator(std::uint32_t num_wires, const st
     if (word.size() != wires.size()) {
         throw std::invalid_argument("Pauli rotation word and wire counts differ");
     }
-    PropagationWord generator{num_wires};
-    std::array<bool, PropagationWord::capacity> seen{};
+    Word generator{num_wires};
+    std::array<bool, Word::capacity> seen{};
     for (std::size_t index = 0; index < wires.size(); ++index) {
         const auto wire = wires[index];
         if (seen[wire]) {
@@ -101,15 +111,28 @@ pauliprop::PropagationWord multiwire_generator(std::uint32_t num_wires, const st
     return generator;
 }
 
-pauliprop::Circuit make_circuit(std::uint32_t num_wires,
-                                const std::vector<pauliprop::Wire>& one_wires,
-                                const std::vector<NativeGate>& gates) {
+pauliprop::SingleWireChannel make_channel(std::string_view name,
+                                          const std::vector<pauliprop::Wire>& wires,
+                                          pauliprop::Scalar probability) {
     using namespace pauliprop;
-    Circuit circuit{num_wires, BasisState::from_one_wires(num_wires, one_wires), {}};
+    if (wires.size() != 1) {
+        throw std::invalid_argument("Noise channel requires one wire");
+    }
+    const auto channel =
+        name == "DepolarizingChannel" ? NoiseChannel::Depolarizing : NoiseChannel::AmplitudeDamping;
+    return SingleWireChannel{wires.front(), channel, probability};
+}
+
+template <typename Word = pauliprop::PropagationWord>
+pauliprop::BasicCircuit<Word> make_circuit(std::uint32_t num_wires,
+                                           const std::vector<pauliprop::Wire>& one_wires,
+                                           const std::vector<NativeGate>& gates) {
+    using namespace pauliprop;
+    BasicCircuit<Word> circuit{num_wires, BasisState::from_one_wires(num_wires, one_wires), {}};
     circuit.gates.reserve(gates.size());
-    for (const auto& [name, wires, angle] : gates) {
-        if (!std::isfinite(angle)) {
-            throw std::invalid_argument("Native gate angle must be finite");
+    for (const auto& [name, wires, parameter] : gates) {
+        if (!std::isfinite(parameter)) {
+            throw std::invalid_argument("Native operation parameter must be finite");
         }
         for (const auto wire : wires) {
             if (wire >= num_wires) {
@@ -124,13 +147,15 @@ pauliprop::Circuit make_circuit(std::uint32_t num_wires,
             if (wires.size() != 1) {
                 throw std::invalid_argument("Rotation requires one wire");
             }
-            PropagationWord generator{num_wires};
+            Word generator{num_wires};
             generator.set(wires.front(), rotation_pauli(name));
-            circuit.gates.emplace_back(PauliRotationOperation{generator, angle});
+            circuit.gates.emplace_back(BasicPauliRotation<Word>{generator, parameter});
         } else if (name == "MultiRZ" || name == "IsingXX" || name == "IsingYY" ||
                    name == "IsingZZ" || name.starts_with("PauliRot:")) {
-            const auto generator = multiwire_generator(num_wires, name, wires);
-            circuit.gates.emplace_back(PauliRotationOperation{generator, angle});
+            const auto generator = multiwire_generator<Word>(num_wires, name, wires);
+            circuit.gates.emplace_back(BasicPauliRotation<Word>{generator, parameter});
+        } else if (name == "DepolarizingChannel" || name == "AmplitudeDamping") {
+            circuit.gates.emplace_back(make_channel(name, wires, parameter));
         } else {
             circuit.gates.emplace_back(CliffordOperation{clifford_gate(name), wires});
         }
@@ -138,46 +163,216 @@ pauliprop::Circuit make_circuit(std::uint32_t num_wires,
     return circuit;
 }
 
-std::pair<std::vector<pauliprop::Scalar>, std::vector<NativeStats>> execute_native_with_stats(
-    std::uint32_t num_wires, const std::vector<pauliprop::Wire>& one_wires,
-    const std::vector<NativeGate>& gates, const std::vector<std::vector<NativeTerm>>& observables,
-    pauliprop::Scalar min_abs_coeff, std::optional<std::uint32_t> max_weight,
-    std::optional<std::size_t> max_terms, std::optional<std::size_t> max_input_contributions) {
+template <typename Word = pauliprop::PropagationWord>
+auto make_terms(const std::vector<NativeTerm>& observable, std::uint32_t num_wires,
+                const pauliprop::PropagationOptions& options, std::pmr::memory_resource* memory) {
     using namespace pauliprop;
-    const auto circuit = make_circuit(num_wires, one_wires, gates);
-    PropagationOptions options;
-    options.min_abs_coeff = min_abs_coeff;
-    options.max_weight = max_weight;
-    options.max_terms = max_terms;
-    options.max_input_contributions = max_input_contributions;
-    propagation_detail::validate_circuit(circuit, options);
-    std::vector<Scalar> results;
-    std::vector<NativeStats> statistics;
-    results.reserve(observables.size());
-    statistics.reserve(observables.size());
-    for (const auto& measurement : observables) {
-        std::vector<Term<PropagationWord>> terms;
-        terms.reserve(measurement.size());
-        for (const auto& [word, coeff] : measurement) {
-            terms.push_back({PropagationWord::from_string(word), coeff});
-        }
-        const auto result = propagate(circuit, terms, options);
-        results.push_back(result.expectation);
-        const auto& stats = result.stats;
-        statistics.emplace_back(stats.discarded_l1, stats.discarded_l2_squared, stats.peak_terms,
-                                stats.generated_terms, stats.merged_terms, stats.discarded_terms);
+    if (options.max_input_contributions && observable.size() > *options.max_input_contributions) {
+        throw ResourceLimitError("Observable exceeded max_input_contributions");
     }
-    return {std::move(results), std::move(statistics)};
+    std::pmr::vector<Term<Word>> terms{memory};
+    terms.reserve(observable.size());
+    for (const auto& [word, coeff] : observable) {
+        if (word.size() != num_wires) {
+            throw std::invalid_argument("Observable word has the wrong wire count");
+        }
+        terms.push_back({Word::from_string(word), coeff});
+    }
+    return terms;
 }
 
-std::vector<pauliprop::Scalar> execute_native(
+NativeStats pack_stats(const pauliprop::PropagationStats& stats) {
+    return {stats.discarded_l1,    stats.discarded_l2_squared, stats.peak_terms,
+            stats.generated_terms, stats.merged_terms,         stats.discarded_terms};
+}
+
+using NativeExecution =
+    std::tuple<std::vector<pauliprop::Scalar>, std::vector<NativeStats>, std::size_t>;
+
+template <typename Work> auto dispatch_width(std::uint32_t wires, const Work& work) {
+    using namespace pauliprop;
+    if (wires <= PauliWord<1>::capacity) {
+        return work.template operator()<PauliWord<1>>();
+    }
+    if (wires <= PauliWord<2>::capacity) {
+        return work.template operator()<PauliWord<2>>();
+    }
+    if (wires <= PauliWord<4>::capacity) {
+        return work.template operator()<PauliWord<4>>();
+    }
+    return work.template operator()<PauliWord<8>>();
+}
+
+template <typename Word>
+NativeExecution execute_forward(const pauliprop::BasicCircuit<Word>& circuit,
+                                const std::vector<std::vector<NativeTerm>>& observables,
+                                const pauliprop::PropagationOptions& options,
+                                std::string_view storage, std::size_t threads,
+                                bool record_statistics, std::pmr::memory_resource* memory) {
+    using namespace pauliprop;
+    propagation_detail::validate_circuit(circuit, options);
+    if (storage != "hash" && storage != "sorted") {
+        throw std::invalid_argument("Unknown forward storage backend");
+    }
+    NativeExecution output;
+    auto& [values, statistics, peak] = output;
+    const auto gate_threads = observables.size() == 1 ? threads : 1;
+    values.resize(observables.size());
+    if (record_statistics) {
+        statistics.resize(observables.size());
+    }
+    for_ordered_workers(
+        observables.size(), threads,
+        [&](std::size_t index) {
+            const auto observable =
+                make_terms<Word>(observables[index], circuit.num_wires, options, memory);
+            const auto result =
+                storage == "sorted"
+                    ? propagation_detail::expectation_in_workspace<SortedPauliSum<Word>, Word>(
+                          circuit, observable, options, memory, gate_threads)
+                    : propagation_detail::expectation_in_workspace<HashPauliSum<Word>, Word>(
+                          circuit, observable, options, memory, gate_threads);
+            values[index] = result.expectation;
+            if (record_statistics) {
+                statistics[index] = pack_stats(result.stats);
+            }
+        },
+        memory);
+    return output;
+}
+
+template <bool RecordStatistics>
+auto execute_native(std::uint32_t num_wires, const std::vector<pauliprop::Wire>& one_wires,
+                    const std::vector<NativeGate>& gates,
+                    const std::vector<std::vector<NativeTerm>>& observables,
+                    pauliprop::Scalar min_abs_coeff, std::optional<std::uint32_t> max_weight,
+                    std::optional<std::size_t> max_terms,
+                    std::optional<std::size_t> max_input_contributions, std::string_view storage,
+                    std::size_t threads, std::optional<std::size_t> max_workspace_bytes) {
+    const pauliprop::PropagationOptions options{
+        min_abs_coeff, max_weight, max_terms, max_input_contributions, max_workspace_bytes,
+    };
+    pauliprop::WorkspaceResource workspace{max_workspace_bytes};
+    auto* memory =
+        max_workspace_bytes || RecordStatistics ? &workspace : std::pmr::get_default_resource();
+    auto output = dispatch_width(num_wires, [&]<typename Word> {
+        const auto circuit = make_circuit<Word>(num_wires, one_wires, gates);
+        return execute_forward(circuit, observables, options, storage, threads, RecordStatistics,
+                               memory);
+    });
+    if constexpr (RecordStatistics) {
+        std::get<2>(output) = workspace.peak_bytes();
+        return output;
+    } else {
+        return std::move(std::get<0>(output));
+    }
+}
+
+using NativePropagationOptions = std::tuple<pauliprop::Scalar, std::optional<std::uint32_t>,
+                                            std::optional<std::size_t>, std::optional<std::size_t>>;
+using NativeGradientResult =
+    std::tuple<std::vector<pauliprop::Scalar>, std::vector<std::vector<pauliprop::Scalar>>,
+               std::vector<NativeStats>, std::vector<bool>, std::vector<NativeStats>, std::size_t>;
+
+void validate_product(const std::optional<std::vector<pauliprop::Scalar>>& product,
+                      std::size_t expected_size, const char* shape_error) {
+    if (!product) {
+        return;
+    }
+    if (product->size() != expected_size) {
+        throw std::invalid_argument(shape_error);
+    }
+    for (const auto value : *product) {
+        pauliprop::detail::check_coefficient(value);
+    }
+}
+
+template <typename Word>
+NativeGradientResult
+execute_gradient(const pauliprop::BasicCircuit<Word>& circuit,
+                 const std::vector<std::vector<NativeTerm>>& observables,
+                 std::span<const std::size_t> slots, const pauliprop::PropagationOptions& options,
+                 const pauliprop::GradientOptions& gradient_options,
+                 const std::optional<std::vector<pauliprop::Scalar>>& direction,
+                 const std::optional<std::vector<pauliprop::Scalar>>& cotangents,
+                 std::size_t threads, std::pmr::memory_resource* memory) {
+    using namespace pauliprop;
+    gradient_detail::validate_gradient(circuit, options, gradient_options, direction.has_value());
+    gradient_detail::validate_slots(circuit, slots);
+    NativeGradientResult output;
+    auto& [values, derivatives, statistics, boundary, rewind_stats, peak] = output;
+    if (cotangents) {
+        derivatives.emplace_back(slots.size(), 0.0);
+    }
+    const auto compute = [&](std::size_t index) {
+        const auto observable =
+            make_terms<Word>(observables[index], circuit.num_wires, options, memory);
+        return direction
+                   ? gradient_detail::jvp_in_workspace<Word>(circuit, observable, slots, *direction,
+                                                             options, gradient_options, memory)
+                   : gradient_detail::differentiate_in_workspace<Word>(
+                         circuit, observable, slots, options, gradient_options, memory);
+    };
+    worker_detail::compute_ordered_windows(
+        observables.size(), threads, memory, compute, [&](std::size_t index, const auto& result) {
+            values.push_back(result.expectation);
+            statistics.push_back(pack_stats(result.stats));
+            boundary.push_back(result.near_truncation_boundary);
+            if (result.rewind_stats) {
+                rewind_stats.push_back(pack_stats(*result.rewind_stats));
+            }
+            if (cotangents) {
+                for (std::size_t slot = 0; slot < slots.size(); ++slot) {
+                    auto& accumulated = derivatives.front()[slot];
+                    accumulated = detail::checked_sum(accumulated,
+                                                      (*cotangents)[index] * result.gradient[slot]);
+                }
+            } else {
+                derivatives.emplace_back(result.gradient.begin(), result.gradient.end());
+            }
+        });
+    return output;
+}
+
+NativeGradientResult differentiate_native(
     std::uint32_t num_wires, const std::vector<pauliprop::Wire>& one_wires,
     const std::vector<NativeGate>& gates, const std::vector<std::vector<NativeTerm>>& observables,
-    pauliprop::Scalar min_abs_coeff, std::optional<std::uint32_t> max_weight,
-    std::optional<std::size_t> max_terms, std::optional<std::size_t> max_input_contributions) {
-    return execute_native_with_stats(num_wires, one_wires, gates, observables, min_abs_coeff,
-                                     max_weight, max_terms, max_input_contributions)
-        .first;
+    const std::vector<std::size_t>& slots, const NativePropagationOptions& propagation_options,
+    std::string_view semantics, std::size_t max_gradient_terms,
+    const std::optional<std::vector<pauliprop::Scalar>>& direction,
+    const std::optional<std::vector<pauliprop::Scalar>>& cotangents, std::size_t threads,
+    std::optional<std::size_t> max_workspace_bytes, bool track_workspace) {
+    using namespace pauliprop;
+    if (threads == 0) {
+        throw std::invalid_argument("threads must be a positive integer");
+    }
+    if (direction && cotangents) {
+        throw std::invalid_argument("Specify only one derivative product");
+    }
+    validate_product(direction, slots.size(), "Tangent shape must match trainable parameters");
+    validate_product(cotangents, observables.size(),
+                     "Cotangent shape must match expectation measurements");
+
+    const auto& [threshold, weight, terms, contributions] = propagation_options;
+    const PropagationOptions options{threshold, weight, terms, contributions, max_workspace_bytes};
+    GradientOptions gradient_options{GradientSemantics::Exact, max_gradient_terms};
+    if (semantics == "local_truncated") {
+        gradient_options.semantics = GradientSemantics::LocalTruncated;
+    } else if (semantics == "approximate_rewind") {
+        gradient_options.semantics = GradientSemantics::ApproximateRewind;
+    } else if (semantics != "exact") {
+        throw std::invalid_argument("Unknown gradient semantics");
+    }
+    WorkspaceResource workspace{max_workspace_bytes};
+    auto* memory =
+        max_workspace_bytes || track_workspace ? &workspace : std::pmr::get_default_resource();
+    auto output = dispatch_width(num_wires, [&]<typename Word> {
+        const auto circuit = make_circuit<Word>(num_wires, one_wires, gates);
+        return execute_gradient(circuit, observables, slots, options, gradient_options, direction,
+                                cotangents, threads, memory);
+    });
+    std::get<5>(output) = workspace.peak_bytes();
+    return output;
 }
 } // namespace
 
@@ -193,9 +388,26 @@ NB_MODULE(_core, module) {
         "pauli_word_weight",
         [](const std::string& word) { return pauliprop::PauliWord<8>::from_string(word).weight(); },
         "Count non-identity factors in an internal-wire-order Pauli string.");
-    module.def("execute_native", &execute_native, "Execute analytic Pauli expectation values.");
-    module.def("execute_native_with_stats", &execute_native_with_stats,
-               "Execute analytic expectations and return per-measurement propagation statistics.");
+    const auto bind_forward = [&module](const char* name, auto kernel, const char* doc) {
+        module.def(name, kernel, doc, nb::arg("num_wires"), nb::arg("one_wires"), nb::arg("gates"),
+                   nb::arg("observables"), nb::arg("min_abs_coeff"), nb::arg("max_weight").none(),
+                   nb::arg("max_terms").none(), nb::arg("max_input_contributions").none(),
+                   nb::arg("storage") = "hash", nb::arg("threads") = 1,
+                   nb::arg("max_workspace_bytes").none() = nb::none(),
+                   nb::call_guard<nb::gil_scoped_release>());
+    };
+    bind_forward("execute_native", &execute_native<false>,
+                 "Execute analytic Pauli expectation values.");
+    bind_forward(
+        "execute_native_with_stats", &execute_native<true>,
+        "Execute analytic expectations and return per-measurement propagation statistics.");
+    module.def("differentiate_native", &differentiate_native,
+               "Compute first-order derivatives of analytic expectations.", nb::arg("num_wires"),
+               nb::arg("one_wires"), nb::arg("gates"), nb::arg("observables"), nb::arg("slots"),
+               nb::arg("propagation_options"), nb::arg("semantics"), nb::arg("max_gradient_terms"),
+               nb::arg("direction").none(), nb::arg("cotangents").none(), nb::arg("threads") = 1,
+               nb::arg("max_workspace_bytes").none() = nb::none(),
+               nb::arg("track_workspace") = false, nb::call_guard<nb::gil_scoped_release>());
 }
 // NOLINTEND(bugprone-signed-bitwise, performance-unnecessary-value-param,
 // readability-identifier-length)

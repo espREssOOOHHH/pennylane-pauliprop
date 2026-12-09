@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Quality (${{ matrix.os }}, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install Linux native tools (LLVM 18)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-18 clang-tools-18 clang-format-18 clang-tidy-18 cmake ninja-build catch2 ripgrep
+          echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+          echo "CC=clang-18" >> "$GITHUB_ENV"
+          echo "CXX=clang++-18" >> "$GITHUB_ENV"
+      - name: Install macOS native tools (LLVM 18)
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm@18 cmake ninja catch2 ripgrep
+          echo "PAULIPROP_LLVM_PREFIX=$(brew --prefix llvm@18)" >> "$GITHUB_ENV"
+          echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+          echo "CC=$(brew --prefix llvm@18)/bin/clang" >> "$GITHUB_ENV"
+          echo "CXX=$(brew --prefix llvm@18)/bin/clang++" >> "$GITHUB_ENV"
+      - name: Install pinned uv
+        run: python -m pip install uv==0.11.24
+      - name: Record toolchain and architecture
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          clang++ --version
+          clang-format --version
+          clang-tidy --version
+          cmake --version
+          uv --version
+      - name: Run lint, static analysis, native rebuild, and tests
+        id: validation
+        shell: bash
+        run: |
+          set -o pipefail
+          ./scripts/check.sh 2>&1 | tee "$RUNNER_TEMP/validation.log"
+      - name: Annotate validation failure
+        if: failure() && steps.validation.outcome == 'failure'
+        shell: bash
+        run: |
+          python - <<'PYLOG'
+          import os
+          from pathlib import Path
+
+          log = Path(os.environ["RUNNER_TEMP"], "validation.log").read_text(errors="replace")
+          errors = [line for line in log.splitlines() if "error:" in line.lower()]
+          tail = "\n".join(errors[:20]) + "\n\n" + log[-12000:]
+          escaped = tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print("::error title=Validation log tail::" + escaped)
+          PYLOG
+
+  sanitizers:
+    name: Core ASan and UBSan (Linux)
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang-18
+      CXX: clang++-18
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install standalone core tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-18 clang-tools-18 cmake ninja-build catch2
+      - name: Configure, build, and test with sanitizers
+        id: validation
+        shell: bash
+        run: |
+          set -o pipefail
+          ./scripts/check-core.sh core-test-sanitized 2>&1 | tee "$RUNNER_TEMP/validation.log"
+      - name: Annotate sanitizer failure
+        if: failure() && steps.validation.outcome == 'failure'
+        shell: bash
+        run: |
+          python3 - <<'PYLOG'
+          import os
+          from pathlib import Path
+
+          log = Path(os.environ["RUNNER_TEMP"], "validation.log").read_text(errors="replace")
+          errors = [line for line in log.splitlines() if "error:" in line.lower()]
+          tail = "\n".join(errors[:20]) + "\n\n" + log[-12000:]
+          escaped = tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print("::error title=Sanitizer log tail::" + escaped)
+          PYLOG

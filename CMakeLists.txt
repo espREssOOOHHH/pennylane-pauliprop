@@ -1,14 +1,21 @@
 cmake_minimum_required(VERSION 3.25...4.4)
 
-project(pennylane_pauliprop VERSION 0.0.1 LANGUAGES CXX)
+project(pennylane_pauliprop VERSION 0.0.2 LANGUAGES CXX)
 
 option(PAULIPROP_ENABLE_OPENMP "Enable OpenMP parallel kernels when available" OFF)
 option(PAULIPROP_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(PAULIPROP_ENABLE_TSAN "Enable ThreadSanitizer" OFF)
 option(PAULIPROP_BUILD_PYTHON "Build the nanobind Python extension" ON)
 option(PAULIPROP_BUILD_TESTS "Build the C++ unit tests" OFF)
 option(PAULIPROP_BUILD_BENCHMARKS "Build native scaling benchmarks" OFF)
 
+if(PAULIPROP_ENABLE_SANITIZERS AND PAULIPROP_ENABLE_TSAN)
+    message(FATAL_ERROR "ASan/UBSan and TSan require separate builds")
+endif()
+
+find_package(Threads REQUIRED)
 add_library(pauliprop_core INTERFACE)
+target_link_libraries(pauliprop_core INTERFACE Threads::Threads)
 target_include_directories(
     pauliprop_core
     INTERFACE
@@ -25,9 +32,12 @@ function(pauliprop_configure_target target)
         if(PAULIPROP_ENABLE_SANITIZERS)
             target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
             target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+        elseif(PAULIPROP_ENABLE_TSAN)
+            target_compile_options(${target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+            target_link_options(${target} PRIVATE -fsanitize=thread)
         endif()
-    elseif(PAULIPROP_ENABLE_SANITIZERS)
-        message(FATAL_ERROR "PAULIPROP_ENABLE_SANITIZERS requires Clang or GCC")
+    elseif(PAULIPROP_ENABLE_SANITIZERS OR PAULIPROP_ENABLE_TSAN)
+        message(FATAL_ERROR "Sanitizer builds require Clang or GCC")
     endif()
 endfunction()
 
@@ -78,6 +88,8 @@ if(PAULIPROP_BUILD_TESTS)
     add_executable(
         pauliprop_tests
         cpp/tests/test_toolchain.cpp
+        cpp/tests/test_ordered_workers.cpp
+        cpp/tests/test_gradient.cpp
         cpp/tests/test_pauli_algebra.cpp
         cpp/tests/test_clifford.cpp
         cpp/tests/test_pauli_rotation.cpp

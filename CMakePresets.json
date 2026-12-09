@@ -49,6 +49,15 @@
       }
     },
     {
+      "name": "core-test-tsan",
+      "displayName": "Standalone C++ tests with ThreadSanitizer",
+      "inherits": "core-test",
+      "binaryDir": "${sourceDir}/build/core-test-tsan",
+      "cacheVariables": {
+        "PAULIPROP_ENABLE_TSAN": "ON"
+      }
+    },
+    {
       "name": "core-test-release",
       "displayName": "Optimized standalone core tests and performance baseline",
       "inherits": "core-test",
@@ -74,6 +83,10 @@
     {
       "name": "core-test-sanitized",
       "configurePreset": "core-test-sanitized"
+    },
+    {
+      "name": "core-test-tsan",
+      "configurePreset": "core-test-tsan"
     },
     {
       "name": "core-test-release",
@@ -104,6 +117,16 @@
     {
       "name": "core-test-sanitized",
       "configurePreset": "core-test-sanitized",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "core-test-tsan",
+      "configurePreset": "core-test-tsan",
       "output": {
         "outputOnFailure": true
       },

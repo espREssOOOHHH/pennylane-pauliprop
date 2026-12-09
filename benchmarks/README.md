@@ -1,20 +1,70 @@
-# Native propagation scaling baseline
+# Propagation and device benchmarks
 
-Build a Release binary and record its CSV output:
+## Matched C++ and Julia microbenchmark
+
+Run the C++ Release and pinned Julia programs on the same machine:
 
 ```sh
+source scripts/dev-env.sh
+mkdir -p build/m5/review
 cmake -S . -B build/benchmark -G Ninja -DCMAKE_BUILD_TYPE=Release -DPAULIPROP_BUILD_PYTHON=OFF -DPAULIPROP_BUILD_BENCHMARKS=ON
 cmake --build build/benchmark
-./build/benchmark/pauliprop_bench
+./build/benchmark/pauliprop_bench > build/m5/review/cpp-forward.csv
+JULIA_NUM_THREADS=1 julia --startup-file=no --project=reference/julia \
+  reference/julia/benchmark_forward.jl > build/m5/review/julia-forward.csv
 ```
 
-The benchmark constructs 16-wire distinct I/Z words and propagates them through one H gate. Timed work includes the initial sum construction, one gate, and final sorted snapshot. Each configuration runs once; timings are a scaling smoke test, not a statistically stable performance claim. The sorted backend remains a correctness reference because its public atomic `add` scans dirty entries.
+Both programs propagate 2,000–16,000 distinct 16-wire I/Z words through a
+single Hadamard from the all-zero basis state. The timed boundary includes
+canonical input construction, one propagation step, a sorted output snapshot
+and the expectation. Every sample checks the output count and expectation
+against the same analytic values. The C++ program runs Hash and Sorted at
+one limb (the width selected by the 16-wire Device) and at eight limbs (the
+generic-capacity core baseline). Julia v0.9.2 uses its native Hash representation.
+The CSVs include one first call per configuration, two warmups, five steady
+samples, the steady median and median absolute deviation (MAD). Julia JIT
+compilation can contribute to the first call in the process. Use the steady
+samples for comparisons of this core workload. The repository quality gate
+runs the C++ program as a smoke test.
 
-On 2026-12-02, macOS 27.2.1 arm64, Apple Clang 21.0.0, Release build:
+## PennyLane runtime samples
 
-| Backend | 2,000 | 4,000 | 8,000 | 16,000 |
-|---|---:|---:|---:|---:|
-| Hash ms | 2.65 | 1.61 | 3.51 | 7.09 |
-| Sorted ms | 18.43 | 31.64 | 110.84 | 435.62 |
+Rebuild and install the Release extension, then record the raw benchmark:
 
-The hash backend is the temporary propagation default. Runtime width dispatch is tracked for M5; this M2 engine still uses `PauliWord<8>` for every circuit width.
+```sh
+source scripts/dev-env.sh
+uv sync --locked --group dev --reinstall-package pennylane-pauliprop
+mkdir -p build/m5/review
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+  uv run --no-sync python benchmarks/measure_runtime.py build/m5/review/runtime \
+  --build 'Clang 23.1.6 Release'
+```
+
+The script uses seed 20261206, two warmups and five measured repetitions by
+default. The default matrix includes 8/16/65-wire Clifford and mixed forward
+(Hash and Sorted), exact Jacobian and VJP, LocalTruncated Jacobian and Rewind
+VJP (the Hash gradient engine). The 129/257/512-wire rows cover forward
+performance at wider dispatch sizes. Every workload runs 16 measurements
+with 1/2/4/8 PauliProp threads. At up to eight wires, forward rows include
+`default.qubit` and, when installed and loadable, `lightning.qubit`. All
+forward measurements call the Devices' `execute(tape)` directly with a
+Tracker active. Gradient measurements use the joint Device APIs. Native
+workspace peaks come from the same tracked calls used for timing. The JSON
+lists each timed call's peak and the CSV includes it beside that call's
+elapsed time.
+
+Each case runs in a fresh, isolated child process. Its RSS high-water mark
+includes imports, tape creation, warmup, and the timed calls. It is read
+before computing reference results. The top-level RSS field describes the
+parent orchestration process. Requested live native workspace and child RSS
+are different measurements. The JSON records the revision and dirty state,
+versions, build label, and thread environment.
+
+Thread/backend consistency is measured against a one-thread Hash reference
+under the same semantics. LocalTruncated and Rewind also report relative
+L2, maximum absolute error, and cosine against untruncated Exact gradients.
+A relative error with zero reference norm or a cosine with either vector
+zero is null, with the corresponding zero-vector status in the row. Compare
+accuracy, runtime and memory only within matched workloads and execution
+boundaries. Report the untruncated error alongside any approximate-gradient
+performance results.

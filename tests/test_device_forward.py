@@ -33,12 +33,12 @@ def test_unsupported_shots_and_measurements_fail():
     with pytest.raises(ValueError):
         qml.device("pauliprop.cpu", wires=1, shots=100)
     device = qml.device("pauliprop.cpu", wires=1)
-    tape = qml.tape.QuantumScript([qml.RX(0.1, wires=0)], [qml.probs(wires=0)])
-    with pytest.raises(ValueError):
+    tape = qml.tape.QuantumScript([qml.RX(0.1, wires=0)], [qml.probs(op=qml.X(0))])
+    with pytest.raises(ValueError, match="computational basis"):
         device.execute((tape,))
 
 
-@pytest.mark.parametrize("method", ["best", "parameter-shift", "finite-diff"])
+@pytest.mark.parametrize("method", ["parameter-shift", "finite-diff"])
 def test_exact_gradients_use_pennylane_transforms(method):
     device = qml.device("pauliprop.cpu", wires=1)
 
@@ -49,9 +49,12 @@ def test_exact_gradients_use_pennylane_transforms(method):
 
     theta = qml.numpy.array(0.2, requires_grad=True)
     assert qml.grad(circuit)(theta) == pytest.approx(-qml.math.sin(0.2), abs=1e-6)
-    assert device.supports_derivatives() is False
-    assert device.supports_jvp() is False
-    assert device.supports_vjp() is False
+    from pennylane.devices import ExecutionConfig
+
+    config = ExecutionConfig(gradient_method=method)
+    assert device.supports_derivatives(config) is False
+    assert device.supports_jvp(config) is False
+    assert device.supports_vjp(config) is False
 
 
 def test_approximate_schedule_preserves_zero_rotation_step():
@@ -380,13 +383,13 @@ def test_u_gate_decomposition_matches_default_qubit(gate):
     assert qml.QNode(circuit, ours)() == pytest.approx(qml.QNode(circuit, reference)())
 
 
-def test_direct_config_rejects_native_and_higher_order():
+def test_direct_config_rejects_incompatible_flags_and_higher_order():
     from pennylane.devices import ExecutionConfig
 
     device = qml.device("pauliprop.cpu", wires=1)
     tape = qml.tape.QuantumScript([], [qml.expval(qml.Z(0))])
     for config in (
-        ExecutionConfig(gradient_method="device"),
+        ExecutionConfig(gradient_method="device", use_device_gradient=False),
         ExecutionConfig(use_device_gradient=True),
         ExecutionConfig(use_device_jacobian_product=True),
         ExecutionConfig(grad_on_execution=True),
@@ -427,11 +430,9 @@ def test_device_resource_limits_reach_native_core():
     tape = qml.tape.QuantumScript([], [qml.expval(qml.Z(0))])
     with pytest.raises(RuntimeError, match="max_terms"):
         device.execute(tape)
-    for name in ("max_terms", "max_input_contributions", "max_weight"):
+    for name in ("max_terms", "max_input_contributions", "max_weight", "max_workspace_bytes"):
         with pytest.raises(ValueError):
             qml.device("pauliprop.cpu", wires=1, **{name: -1})
-    with pytest.raises(ValueError, match="workspace"):
-        qml.device("pauliprop.cpu", wires=1, max_workspace_bytes=0)
 
 
 def test_python_contribution_limit_counts_canonical_pauli_entries():
@@ -538,7 +539,7 @@ def test_fixed_coefficient_vqe_smoke_matches_default_qubit():
         lambda: qml.counts(wires=0),
         lambda: qml.state(),
         lambda: qml.density_matrix(wires=0),
-        lambda: qml.var(qml.Z(0)),
+        lambda: qml.vn_entropy(wires=0),
     ],
 )
 def test_unsupported_measurement_matrix(measurement):
@@ -579,11 +580,11 @@ def test_structured_multiqubit_qnode_matches_default_qubit(wires):
 @pytest.mark.parametrize(
     "operation",
     [
-        lambda: qml.DepolarizingChannel(0.1, wires=0),
+        lambda: qml.PhaseDamping(0.1, wires=0),
         lambda: qml.measurements.MidMeasureMP(wires=0),
     ],
 )
-def test_noise_and_mid_circuit_measurement_are_rejected(operation):
+def test_unsupported_noise_and_mid_circuit_measurement_are_rejected(operation):
     device = qml.device("pauliprop.cpu", wires=1)
     tape = qml.tape.QuantumScript([operation()], [qml.expval(qml.Z(0))])
     with pytest.raises(ValueError, match="Unsupported operation"):
