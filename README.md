@@ -20,19 +20,23 @@ flowchart LR
 
 ## 安装
 
-在 [v0.0.4 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4)
-下载与你的 CPython 版本和平台匹配的 wheel，然后运行：
+使用标准 CPython 3.12–3.14 从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) 安装。
+官方 wheel 支持 Linux 和 WSL2 x86_64（glibc 2.28+）及 macOS 15+ arm64。
 
 ```sh
-python3.13 -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.4
+```
+
+也可以从 [v0.0.4 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4) 下载匹配的 wheel，
+在同一虚拟环境中安装。以下以 macOS 15+、Apple Silicon 和 CPython 3.13 为例。
+
+```sh
 python -m pip install ./pennylane_pauliprop-0.0.4-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
-这条示例适用于 macOS 15+、Apple Silicon 和 CPython 3.13。正式 wheel 覆盖
-CPython 3.12–3.14 的 Linux x86_64（glibc 2.28+）和 macOS 15+ arm64。
-设备运行无需 Julia。[安装教程](docs/2026-12-09_installation.md)包含
-选包、校验、源码构建及首次运行步骤。
+设备运行无需 Julia。[安装教程](docs/2026-12-09_installation.md)包含选包、校验、源码构建及首次运行步骤。
 
 ## Python 用法
 
@@ -115,20 +119,25 @@ flowchart LR
 
 ## Installation
 
-Download the wheel that matches your CPython version and platform from the
-[v0.0.4 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4).
-For example, on Apple Silicon with macOS 15+ and CPython 3.13:
+Install from [PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) using standard CPython 3.12–3.14.
+Official wheels support Linux and WSL2 x86_64 (glibc 2.28+) and macOS 15+ arm64.
 
 ```sh
-python3.13 -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.4
+```
+
+You can also download the matching wheel from the [v0.0.4 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4)
+and install it in the same virtual environment. For example, on macOS 15+
+with Apple Silicon and CPython 3.13:
+
+```sh
 python -m pip install ./pennylane_pauliprop-0.0.4-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
-Official wheels cover CPython 3.12–3.14 on Linux x86_64 (glibc 2.28+) and
-macOS 15+ arm64. Julia is unnecessary at runtime. The
-[installation guide](docs/2026-12-09_installation.md#english) covers wheel
-selection, integrity checks, building from source, and a first run.
+Julia is unnecessary at runtime. The [installation guide](docs/2026-12-09_installation.md#english)
+covers wheel selection, integrity checks, building from source, and a first run.
 
 ## Python usage
 
