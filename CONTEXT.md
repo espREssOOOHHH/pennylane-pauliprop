@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-09（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M7 和 M8 已合入 `develop`，M8 整改基线为 `2ba1995`。SDS 更新为 `0.2.0-draft`，软件发布目标仍为 v0.0.2。
+更新：2026-12-11（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M7 和 M8 已合入 `develop`，M8 整改基线为 `2ba1995`。SDS 为 `0.2.0-draft`。v0.0.2 已从 `main@a54fbd8` 正式发布。
 
 ## 阶段与待验收
 
@@ -14,8 +14,8 @@
 | M6 | 已完成发布候选及审查整改 | T35–T36。已实现候选构建、隔离 wheel 检查、许可和双语能力说明。候选矩阵及验收结果见 M6 记录 |
 | M7 | 独立审查整改完成 | T37–T39。退极化、振幅阻尼、对旋转参数的一阶微分和资源边界 |
 | M8 | 审查整改完成并合入 develop | T40–T44。1–8 wire 计算基概率及一阶梯度；固定系数 Pauli 和的解析方差 |
-| v0.0.2 | 待发布验收 | 按 SDS §13.1 执行 R02-01–R02-08，先补发布说明、代表性 wheel 回归和 M7/M8 冒烟 |
-| M9 | 待开发 | 先做 BitFlip、PhaseFlip（M9a），再做 PhaseDamping（M9b），按 T45–T49 验收 |
+| v0.0.2 | 已发布 | [GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2) 含 6 个正式 wheel、源码与校验清单；[发布 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48264785857) 通过 |
+| M9 | M9a、M9b 均已实现 | BitFlip、PhaseFlip、PhaseDamping 的 T45–T49 两平台本地验证见下文；[合并门禁运行记录](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions?query=branch%3Afeature%2F20261211-m9a-pauli-flips) |
 | M10–M11 | 条件立项 | M10 先做 Cached Reverse profiling；M11 需要具体双线噪声用例 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
@@ -338,3 +338,76 @@ macOS arm64 隔离 wheel 通过全部 608 项 pytest，WSL2 x86_64 /
 CPython 3.12.3 隔离 wheel 通过 595 项、跳过 13 项，两边插件冒烟均通过。
 纯原生实现未改动；基线 [CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48238945335)
 的 Linux、macOS 质量检查和 Linux ASan/UBSan 均通过。
+
+
+## M9a 固定概率 Pauli 翻转（2026-12-11）
+
+被测源码为 `feature/20261211-m9a-pauli-flips` 工作区，基于 `49d55be`。
+[设计 ADR](docs/adr/2026-12-11_m9-single-wire-noise.md) 记录三轴系数及原有噪声契约。
+
+| 验收 ID | 验证内容 |
+|---|---|
+| T45 | C++ 两存储后端验证 I/X/Y/Z、四个概率点和 63/64、127/128、255/256 边界。Python 以 `default.mixed` 独立验证多观测量 |
+| T46 | 真实 QNode 与 dense Jacobian 对照，覆盖通道两侧旋转、Exact JVP/VJP 和联合执行，另验证 Local 实际截断、固定掩码步长扫描和零 primal 的非零导数 |
+| T47 | Python 及 native 绑定验证概率、wire、训练槽位、异构 batch、Rewind 拒绝规则、零概率截断 |
+| T48 | 反序 wire 的概率、方差、期望值混合测量及 PMR 超限后同设备重试 |
+| T49 | 工作区运行既有全套回归、静态检查、ASan/UBSan，记录四种通道在单线程与四线程的性能冒烟 |
+
+macOS 27.2.1 arm64 / LLVM 23.1.6 / CPython 3.13.18 / PennyLane 0.45.1。
+TDD 先复现 `Unsupported operation: BitFlip`。实现后 `./scripts/check.sh`
+通过，含 67 项 CTest、691 项 pytest 和 13 项可选框架用例跳过。
+`./scripts/check-core.sh core-test-sanitized` 通过 67 项 CTest。
+在独立 venv 中安装同源码 Release 配置 wheel，运行
+`python -I scripts/check-wheel.py` 和完整 pytest，704 项全部通过，
+含非 JIT JAX 0.7.1 和 Torch 2.15.0。
+
+WSL2 Ubuntu 24.04 x86_64 / Clang 18.1.3 / CPython 3.12.3 / PennyLane 0.45.1。
+使用临时安装的 Catch2 3.16.1 执行 `cmake --preset core-test`、
+`cmake --build --preset core-test` 和 `ctest --preset core-test`，
+67 项通过。源码 wheel 以 `pip wheel --no-build-isolation --no-deps
+-Ccmake.define.CMAKE_CXX_SCAN_FOR_MODULES=OFF` 构建，隔离安装后
+通过 `python -I scripts/check-wheel.py` 和 691 项 pytest，跳过 13 项
+缺少 Torch 或 JAX 的可选测试。模块扫描选项用于兼容该主机的 CMake 3.28 工具链。
+
+同机基准使用 8 wires、8 层 RY/CNOT/固定噪声、16 个观测量、Sorted
+及 Exact 联合 VJP。预热 2 次，采样 7 次，串行与并行结果一致。
+DepolarizingChannel、AmplitudeDamping、BitFlip、PhaseFlip 的单线程/四线程
+耗时中位数分别为 0.434/0.370、0.844/0.546、0.444/0.359、0.437/0.357 毫秒。
+WSL2 的同负载中位数依次为 0.895/0.995、1.875/1.426、0.918/1.046、
+0.938/1.207 毫秒，串行与并行结果一致。原始用例脚本及两台机器的
+JSON 样本位于本机
+临时目录 `/tmp/pauliprop-m9a-bench.gXn34E`。
+
+
+## M9b 相位阻尼与 M9 全量回归（2026-12-11）
+
+M9b 将 PennyLane 0.45.1 的 `PhaseDamping` 加入固定概率白名单。
+TDD 先复现 `Unsupported operation: PhaseDamping`。三轴缩放保持 I/Z，
+将 X/Y 乘以 `sqrt(1 - gamma)`。内点对照 `default.mixed`，完全去相干
+端点按解析投影检查。端点 X/Y 无候选，计算基概率及其旋转梯度保持原值。
+
+| 验收 ID | 本轮补齐 |
+|---|---|
+| T45 | 两种 C++ 存储在 63/64、127/128、255/256 边界验证 PhaseDamping 的五个概率点、完整 Pauli 映射及候选计数 |
+| T46 | PhaseDamping 的真实 QNode、双侧旋转 Exact/Local 梯度、Local 固定掩码步长扫描、零 primal 梯度支撑和联合执行 |
+| T47 | PhaseDamping 概率及 wire 验证、训练槽位、原始批次检查、Rewind 拒绝和零概率截断 |
+| T48 | 三种 M9 通道的反序 wire 混合期望及概率 Jacobian/JVP/VJP，覆盖跨 limb 的期望、概率、方差前向混合和 PMR 重试 |
+| T49 | T01–T44 与 M9 全套回归，两平台的 Release 配置隔离 wheel 验证及五种通道的 1/4 线程性能样本 |
+
+被测源码为本分支 M9 工作区。隔离 wheel 和 WSL2 结果均基于最终功能源码，
+其后只补了 C++ 枚举的格式尾逗号。macOS 27.2.1 arm64、LLVM 23.1.6、
+CPython 3.13.18 上的完整检查通过 67 项 CTest、745 项 pytest 和 13 项可选
+框架用例跳过；ASan/UBSan 通过 67 项 CTest。隔离 wheel
+通过冒烟和 758 项 pytest，包含 JAX 0.7.1 和 Torch 2.15.0。
+
+WSL2 Ubuntu 24.04 x86_64、Clang 18.1.3、CPython 3.12.3 通过
+67 项 CTest。使用与 M9a 相同的离线依赖和禁用模块扫描的构建参数
+打包 wheel，隔离冒烟和 745 项 pytest 通过，13 项可选框架用例跳过。
+两平台均使用 PennyLane 0.45.1。
+
+沿用 M9a 的 8 wire Exact 联合 VJP 负载，使用同机 M9a wheel 作对照，
+固定 BLAS 线程，预热两次并记录 21 次采样。两平台的 1/4 线程输出一致，
+同时记录中位数、MAD 和 PMR 峰值。PhaseDamping 的 1/4 线程中位数在
+macOS 为 0.423/0.358 毫秒，WSL2 为 1.029/1.010 毫秒。
+用例脚本及 M9a、M9 的原始 JSON 位于本机临时目录
+`/tmp/pauliprop-m9-bench.tQSZE7`。

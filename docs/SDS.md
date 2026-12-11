@@ -233,11 +233,16 @@ PauliRotation 分支最多产生两项；Clifford 为带符号的置换，一项
 | X,Y,Z,H,S,S†,CNOT,CY,CZ,SWAP | Rot,U1/U2/U3,PhaseShift | 任意 QubitUnitary（FR-13d） |
 | RX,RY,RZ,PauliRot,MultiRZ,IsingXX/YY/ZZ | CRX/CRY/CRZ、Toffoli、CSWAP（支持分解时） | 任意不可合法分解门 |
 | Identity,GlobalPhase,T,T†,SX,SX†（固定角/Clifford） | Adjoint、Controlled 的受支持分解 | Reset、MCM 显式拒绝 |
-| 固定概率 DepolarizingChannel、AmplitudeDamping（M7） | — | 新增白名单通道见 §13.2；未列入当前版本的通道显式拒绝 |
+| 固定概率 DepolarizingChannel、AmplitudeDamping（M7） | — | 其他固定通道见 §13.2 |
+| 固定概率 BitFlip、PhaseFlip（M9a） | — | 白名单以外的通道显式拒绝 |
+| 固定概率 PhaseDamping（M9b） | — | 白名单以外的通道显式拒绝 |
 
 固定概率通道采用对应 Kraus 算子的 Heisenberg 对偶映射，只修改目标 wire
-的局部 Pauli 因子。两类通道均保持 I。退极化对 X/Y/Z 乘以 `1 - 4p/3`。
+的局部 Pauli 因子。所有支持的通道均保持 I。退极化对 X/Y/Z 乘以 `1 - 4p/3`。
 振幅阻尼对 X/Y 乘以 `sqrt(1 - p)`，将 Z 映射为 `(1 - p)Z + pI`。
+BitFlip 保持 X，将 Y/Z 乘以 `1 - 2p`。PhaseFlip 保持 Z，将 X/Y 乘以
+`1 - 2p`。PhaseDamping 保持 Z，将 X/Y 乘以 `sqrt(1 - p)`。
+详见 [M9 噪声 ADR](adr/2026-12-11_m9-single-wire-noise.md)。
 概率必须为 [0, 1] 内的有限实标量，通道概率不广播；每个通道占一个 Apply → Merge →
 Truncate 步骤，含概率为零的通道。零系数分支不计入候选，恒等分支保留
 其他 wire 的因子。Hash 和 Sorted 均在候选分配前执行 `max_terms` 检查。

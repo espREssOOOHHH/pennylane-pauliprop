@@ -111,16 +111,21 @@ Word multiwire_generator(std::uint32_t num_wires, const std::string& name,
     return generator;
 }
 
-pauliprop::SingleWireChannel make_channel(std::string_view name,
-                                          const std::vector<pauliprop::Wire>& wires,
-                                          pauliprop::Scalar probability) {
-    using namespace pauliprop;
-    if (wires.size() != 1) {
-        throw std::invalid_argument("Noise channel requires one wire");
+std::optional<pauliprop::NoiseChannel> noise_channel(std::string_view name) {
+    using pauliprop::NoiseChannel;
+    static constexpr std::array names{
+        std::pair{std::string_view{"DepolarizingChannel"}, NoiseChannel::Depolarizing},
+        std::pair{std::string_view{"AmplitudeDamping"}, NoiseChannel::AmplitudeDamping},
+        std::pair{std::string_view{"BitFlip"}, NoiseChannel::BitFlip},
+        std::pair{std::string_view{"PhaseFlip"}, NoiseChannel::PhaseFlip},
+        std::pair{std::string_view{"PhaseDamping"}, NoiseChannel::PhaseDamping},
+    };
+    for (const auto& [label, channel] : names) {
+        if (name == label) {
+            return channel;
+        }
     }
-    const auto channel =
-        name == "DepolarizingChannel" ? NoiseChannel::Depolarizing : NoiseChannel::AmplitudeDamping;
-    return SingleWireChannel{wires.front(), channel, probability};
+    return std::nullopt;
 }
 
 template <typename Word = pauliprop::PropagationWord>
@@ -154,8 +159,11 @@ pauliprop::BasicCircuit<Word> make_circuit(std::uint32_t num_wires,
                    name == "IsingZZ" || name.starts_with("PauliRot:")) {
             const auto generator = multiwire_generator<Word>(num_wires, name, wires);
             circuit.gates.emplace_back(BasicPauliRotation<Word>{generator, parameter});
-        } else if (name == "DepolarizingChannel" || name == "AmplitudeDamping") {
-            circuit.gates.emplace_back(make_channel(name, wires, parameter));
+        } else if (const auto channel = noise_channel(name)) {
+            if (wires.size() != 1) {
+                throw std::invalid_argument("Noise channel requires one wire");
+            }
+            circuit.gates.emplace_back(SingleWireChannel{wires.front(), *channel, parameter});
         } else {
             circuit.gates.emplace_back(CliffordOperation{clifford_gate(name), wires});
         }

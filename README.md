@@ -81,6 +81,10 @@ and ApproximateRewind is unavailable for circuits containing a channel.
 PennyLane's QNode and `qml.execute` check the trainable slots of every original
 tape before differentiation. Direct `Device.execute` evaluates forward values.
 
+The M9 development branch adds `qml.BitFlip(p, wires=wire)`,
+`qml.PhaseFlip(p, wires=wire)`, and `qml.PhaseDamping(p, wires=wire)`
+with the same fixed-probability and rotation-gradient rules.
+
 The M8 development branch supports lossless `qml.probs(wires=[...])` on up to
 eight measured wires per result. The first requested wire is the most significant
 bit of the probability index. Use `diff_method="device"` for native first-order

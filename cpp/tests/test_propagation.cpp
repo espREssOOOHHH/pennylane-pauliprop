@@ -1140,6 +1140,50 @@ TEST_CASE("Fixed channels map every local Pauli and preserve the spectator", "[T
     }
 }
 
+TEMPLATE_TEST_CASE("M9 channels preserve scaled Pauli images across limb boundaries", "[T45]",
+                   HashPauliSum<Word>, SortedPauliSum<Word>) {
+    using enum NoiseChannel;
+    using enum Pauli;
+    constexpr std::array fixtures{
+        ChannelMapCase{BitFlip, 0.0, {1.0, 1.0, 1.0, 1.0}, 0.0},
+        ChannelMapCase{BitFlip, 0.25, {1.0, 1.0, 0.5, 0.5}, 0.0},
+        ChannelMapCase{BitFlip, 0.5, {1.0, 1.0, 0.0, 0.0}, 0.0},
+        ChannelMapCase{BitFlip, 1.0, {1.0, 1.0, -1.0, -1.0}, 0.0},
+        ChannelMapCase{PhaseFlip, 0.0, {1.0, 1.0, 1.0, 1.0}, 0.0},
+        ChannelMapCase{PhaseFlip, 0.25, {1.0, 0.5, 0.5, 1.0}, 0.0},
+        ChannelMapCase{PhaseFlip, 0.5, {1.0, 0.0, 0.0, 1.0}, 0.0},
+        ChannelMapCase{PhaseFlip, 1.0, {1.0, -1.0, -1.0, 1.0}, 0.0},
+        ChannelMapCase{PhaseDamping, 0.0, {1.0, 1.0, 1.0, 1.0}, 0.0},
+        ChannelMapCase{PhaseDamping, 0.25, {1.0, 0.8660254037844386, 0.8660254037844386, 1.0}, 0.0},
+        ChannelMapCase{PhaseDamping, 0.5, {1.0, 0.7071067811865476, 0.7071067811865476, 1.0}, 0.0},
+        ChannelMapCase{PhaseDamping, 0.75, {1.0, 0.5, 0.5, 1.0}, 0.0},
+        ChannelMapCase{PhaseDamping, 1.0, {1.0, 0.0, 0.0, 1.0}, 0.0},
+    };
+    constexpr std::array factors{I, X, Y, Z};
+    for (const Wire wire : std::array<Wire, 3>{64, 128, 256}) {
+        const auto width = static_cast<Wire>(wire + 1U);
+        for (const auto& fixture : fixtures) {
+            const Circuit circuit{
+                width,
+                BasisState::zero(width),
+                {SingleWireChannel{wire, fixture.channel, fixture.probability}},
+            };
+            for (std::size_t index = 0; index < factors.size(); ++index) {
+                CAPTURE(wire, fixture.channel, fixture.probability, index);
+                Word word{width};
+                word.set(static_cast<Wire>(wire - 1U), Y);
+                word.set(wire, factors.at(index));
+                const auto result = propagate<TestType>(circuit, Observable{{word, 1.0}});
+                const auto expected = fixture.diagonal.at(index);
+                const auto count = static_cast<std::size_t>(expected != 0.0);
+                REQUIRE((result.stats.generated_terms == count));
+                REQUIRE((result.terms.size() == count));
+                require_term(result, word.to_string(), expected);
+            }
+        }
+    }
+}
+
 TEMPLATE_TEST_CASE("Damping keeps terms at both truncation thresholds", "[T37][T39]",
                    HashPauliSum<Word>, SortedPauliSum<Word>) {
     const Circuit circuit{

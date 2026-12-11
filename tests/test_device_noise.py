@@ -5,6 +5,10 @@ from pennylane import numpy as pnp
 from pennylane.devices import ExecutionConfig
 from pennylane_pauliprop import _core
 
+_PAULI_FLIP_CHANNELS = (qml.BitFlip, qml.PhaseFlip)
+_M9_NOISE_CHANNELS = (*_PAULI_FLIP_CHANNELS, qml.PhaseDamping)
+_FIXED_NOISE_CHANNELS = (qml.AmplitudeDamping, qml.DepolarizingChannel, *_M9_NOISE_CHANNELS)
+
 
 @pytest.mark.parametrize("storage", ["hash", "sorted"])
 @pytest.mark.parametrize(
@@ -17,6 +21,8 @@ from pennylane_pauliprop import _core
         (qml.DepolarizingChannel, 0.23),
         (qml.DepolarizingChannel, 0.75),
         (qml.DepolarizingChannel, 1.0),
+        *((channel, p) for channel in _PAULI_FLIP_CHANNELS for p in (0.0, 0.25, 0.5, 1.0)),
+        *((qml.PhaseDamping, p) for p in (0.0, 0.25, 0.5, 0.75)),
     ],
 )
 def test_noise_matches_dense_mixed_state(storage, channel, probability):
@@ -128,7 +134,7 @@ def test_nonunital_branch_counts_before_merge_and_obeys_weight_mask(storage):
 
 
 @pytest.mark.parametrize("storage", ["hash", "sorted"])
-@pytest.mark.parametrize("channel", [qml.AmplitudeDamping, qml.DepolarizingChannel])
+@pytest.mark.parametrize("channel", _FIXED_NOISE_CHANNELS)
 def test_zero_probability_still_applies_truncation(storage, channel):
     device = qml.device("pauliprop.cpu", storage=storage, min_abs_coeff=0.3)
     baseline = qml.tape.QuantumScript([], [qml.expval(0.2 * qml.Z(0))])
@@ -222,7 +228,7 @@ def test_workspace_budget_covers_noisy_paths(method, args, storage):
         getattr(capped, method)(tape, *args)
 
 
-@pytest.mark.parametrize("channel", [qml.AmplitudeDamping, qml.DepolarizingChannel])
+@pytest.mark.parametrize("channel", _FIXED_NOISE_CHANNELS)
 @pytest.mark.parametrize(
     ("probability", "message"),
     [
@@ -277,7 +283,7 @@ def test_qnode_rejects_trainable_noise_before_gradient_transform(method):
 
 @pytest.mark.parametrize("method", ["device", "best", "parameter-shift", "finite-diff"])
 @pytest.mark.parametrize(("threads", "noise_first"), [(1, False), (2, False), (2, True)])
-@pytest.mark.parametrize("channel", [qml.AmplitudeDamping, qml.DepolarizingChannel])
+@pytest.mark.parametrize("channel", _FIXED_NOISE_CHANNELS)
 def test_differentiated_batch_rejects_trainable_noise(method, threads, noise_first, channel):
     device = qml.device("pauliprop.cpu", threads=threads)
 
@@ -453,7 +459,8 @@ def test_local_noisy_vjp_keeps_independent_observable_masks(threads):
 
 
 @pytest.mark.parametrize("storage", ["hash", "sorted"])
-def test_parallel_workspace_failure_allows_same_device_noisy_retry(storage):
+@pytest.mark.parametrize("channel", (qml.AmplitudeDamping, *_M9_NOISE_CHANNELS))
+def test_parallel_workspace_failure_allows_same_device_noisy_retry(storage, channel):
     options = {
         "wires": 13,
         "threads": 4,
@@ -463,7 +470,7 @@ def test_parallel_workspace_failure_allows_same_device_noisy_retry(storage):
     }
     capped = qml.device("pauliprop.cpu", max_workspace_bytes=16_384, **options)
     baseline = qml.device("pauliprop.cpu", **options)
-    gates = [qml.RY(0.4, 0), qml.AmplitudeDamping(0.25, 12)]
+    gates = [qml.RY(0.4, 0), channel(0.25, 12)]
     small = qml.tape.QuantumScript(
         gates, [qml.expval(qml.Z(0)), qml.expval(qml.Z(12))], trainable_params=[0]
     )
@@ -489,7 +496,7 @@ def test_parallel_workspace_failure_allows_same_device_noisy_retry(storage):
     assert max(tracker.history["peak_workspace_bytes"]) <= 16_384
 
 
-@pytest.mark.parametrize("channel", ["DepolarizingChannel", "AmplitudeDamping"])
+@pytest.mark.parametrize("channel", [channel.__name__ for channel in _FIXED_NOISE_CHANNELS])
 @pytest.mark.parametrize(("wires", "p"), [([], 0.2), ([0, 1], 0.2), ([2], 0.2), ([0], 1.1)])
 def test_actual_bindings_reject_malformed_channel_with_no_observables(channel, wires, p):
     gates = [(channel, wires, p)]
@@ -501,7 +508,7 @@ def test_actual_bindings_reject_malformed_channel_with_no_observables(channel, w
         )
 
 
-@pytest.mark.parametrize("channel", ["DepolarizingChannel", "AmplitudeDamping"])
+@pytest.mark.parametrize("channel", [channel.__name__ for channel in _FIXED_NOISE_CHANNELS])
 @pytest.mark.parametrize(("direction", "cotangents"), [(None, None), ([1.0], None), (None, [])])
 def test_actual_binding_refuses_trainable_channel_slots(channel, direction, cotangents):
     with pytest.raises(ValueError, match="Trainable slots"):
@@ -520,9 +527,10 @@ def test_actual_binding_refuses_trainable_channel_slots(channel, direction, cota
 
 
 @pytest.mark.parametrize("probability", [0.0, 0.2, 1.0])
-def test_rewind_rejects_noisy_tape_in_all_derivative_apis(probability):
+@pytest.mark.parametrize("channel", (qml.AmplitudeDamping, *_M9_NOISE_CHANNELS))
+def test_rewind_rejects_noisy_tape_in_all_derivative_apis(probability, channel):
     device = qml.device("pauliprop.cpu", gradient_semantics="approximate_rewind")
-    tape = qml.tape.QuantumScript([qml.AmplitudeDamping(probability, 0)], [], trainable_params=[])
+    tape = qml.tape.QuantumScript([channel(probability, 0)], [], trainable_params=[])
     assert device.execute(tape) == ()
     for call, args in (
         (device.compute_derivatives, ()),
@@ -538,7 +546,7 @@ def test_rewind_rejects_noisy_tape_in_all_derivative_apis(probability):
         _core.differentiate_native(
             1,
             [],
-            [("AmplitudeDamping", [0], probability)],
+            [(channel.__name__, [0], probability)],
             [],
             [],
             (0.0, None, None, None),
@@ -628,3 +636,130 @@ def test_noisy_jax_non_jit_native_gradient():
     with jax.experimental.enable_x64():
         theta = jax.numpy.array(0.4)
         assert float(jax.grad(circuit)(theta)) == pytest.approx(-0.5 * np.sin(0.4))
+
+
+@pytest.mark.parametrize("storage", ["hash", "sorted"])
+@pytest.mark.parametrize(
+    ("channel", "z_scale"), [(qml.BitFlip, 0.5), (qml.PhaseFlip, 1.0), (qml.PhaseDamping, 1.0)]
+)
+def test_m9_local_gradients_at_active_fixed_mask(storage, channel, z_scale):
+    device = qml.device(
+        "pauliprop.cpu", storage=storage, min_abs_coeff=0.3, gradient_semantics="local_truncated"
+    )
+    angles = np.array([0.23, -0.2])
+
+    def make_tape(parameters):
+        return qml.tape.QuantumScript(
+            [qml.RY(parameters[0], 0), channel(0.25, 0), qml.RY(parameters[1], 0)],
+            [qml.expval(qml.Z(0))],
+            trainable_params=[0, 2],
+        )
+
+    def fixed_mask_value(parameters):
+        before, after = parameters
+        # The two X branches are pruned. The channel preserves the remaining Z branch.
+        discarded_l1 = abs(np.sin(after)) + abs(z_scale * np.cos(after) * np.sin(before))
+        with qml.Tracker(device) as tracker:
+            value = device.execute(make_tape(parameters))
+        stats = tracker.history["pauli_stats"][0][0]
+        assert stats["discarded_terms"] == 2
+        assert stats["discarded_l1"] == pytest.approx(discarded_l1, abs=1e-12)
+        return value
+
+    value = z_scale * np.prod(np.cos(angles))
+    jacobian = -z_scale * np.sin(angles) * np.cos(angles[::-1])
+    direction = np.array([0.6, -0.2])
+    tape = make_tape(angles)
+    actual, derivatives = device.execute_and_compute_derivatives(tape)
+    assert actual == pytest.approx(value, abs=1e-12)
+    assert derivatives == pytest.approx(jacobian, abs=1e-9)
+    assert device.compute_jvp(tape, direction) == pytest.approx(jacobian @ direction, abs=1e-9)
+    assert device.compute_vjp(tape, -0.4) == pytest.approx(-0.4 * jacobian, abs=1e-9)
+    for step in (1e-3, 1e-4, 1e-5, 1e-6, 1e-7):
+        for index, direction in enumerate(np.eye(2)):
+            numerical = (
+                fixed_mask_value(angles + step * direction)
+                - fixed_mask_value(angles - step * direction)
+            ) / (2 * step)
+            assert numerical == pytest.approx(jacobian[index], abs=5e-8)
+
+
+@pytest.mark.parametrize("storage", ["hash", "sorted"])
+@pytest.mark.parametrize("channel", _M9_NOISE_CHANNELS)
+def test_m9_mixed_measurements_across_limbs_match_dense_oracle(storage, channel):
+    def circuit(theta):
+        qml.RY(theta, "target")
+        qml.CNOT(["target", "spectator"])
+        channel(0.25, "target")
+        qml.RX(0.4, "target")
+        return (
+            qml.expval(qml.Z("target") @ qml.Z("spectator")),
+            qml.probs(wires=["spectator", "target"]),
+            qml.var(qml.X("target") + 0.2 * qml.Z("spectator")),
+        )
+
+    ours = qml.device("pauliprop.cpu", wires=["spectator", *range(63), "target"], storage=storage)
+    dense = qml.device("default.mixed", wires=["target", "spectator"])
+    actual = qml.QNode(circuit, ours, diff_method=None)(0.71)
+    expected = qml.QNode(circuit, dense, diff_method=None)(0.71)
+    for left, right in zip(actual, expected, strict=True):
+        assert left == pytest.approx(right, abs=1e-10)
+
+
+@pytest.mark.parametrize("channel", _M9_NOISE_CHANNELS)
+def test_m9_exact_products_match_dense_gradients(channel):
+    def circuit(parameters):
+        qml.RY(parameters[0], 0)
+        channel(0.25, 0)
+        qml.RY(parameters[1], 0)
+        return qml.expval(qml.Z(0)), qml.expval(qml.X(0) + 0.4 * qml.Z(0))
+
+    angles = pnp.array([0.31, 0.42], requires_grad=True)
+    dense = qml.QNode(circuit, qml.device("default.mixed"), diff_method="backprop")
+    jacobian = np.asarray(qml.jacobian(lambda p: pnp.stack(dense(p)))(angles))
+    assert np.all(np.abs(jacobian[0]) > 0.1)
+    device = qml.device("pauliprop.cpu")
+    tape = qml.tape.make_qscript(circuit)(angles)
+    tape.trainable_params = [0, 2]
+    direction = np.array([0.4, -0.2])
+    cotangent = np.array([0.6, -0.5])
+    assert_joint_noisy_products(device, tape, dense(angles), jacobian, direction, cotangent)
+
+    qnode = qml.QNode(circuit, device, diff_method="device")
+    assert qml.jacobian(lambda p: pnp.stack(qnode(p)))(angles) == pytest.approx(jacobian, abs=1e-9)
+
+
+@pytest.mark.parametrize("storage", ["hash", "sorted"])
+@pytest.mark.parametrize(
+    ("operations", "derivative"),
+    [
+        ([qml.BitFlip(0.25, 0), qml.RX(0.0, 0)], -0.5),
+        ([qml.H(0), qml.PhaseDamping(0.75, 0), qml.RZ(0.0, 0)], 0.5),
+    ],
+)
+def test_m9_zero_primal_keeps_scaled_rotation_derivative(storage, operations, derivative):
+    tape = qml.tape.QuantumScript(operations, [qml.expval(qml.Y(0))], trainable_params=[1])
+    device = qml.device("pauliprop.cpu", storage=storage)
+    expected = pytest.approx((0.0, derivative), abs=1e-12)
+    assert device.execute_and_compute_derivatives(tape) == expected
+    assert device.compute_jvp(tape, 1.0) == pytest.approx(derivative, abs=1e-12)
+
+
+@pytest.mark.parametrize("storage", ["hash", "sorted"])
+def test_full_phase_damping_erases_coherence_and_keeps_populations(storage):
+    # This endpoint uses the exact dephasing channel. PennyLane adds epsilon to its
+    # Kraus sqrt at gamma=1, which makes the dense oracle leave a small coherence.
+    tape = qml.tape.QuantumScript(
+        [qml.RY(np.pi / 3, 0), qml.PhaseDamping(1.0, 0)],
+        [qml.expval(qml.X(0)), qml.expval(qml.Y(0)), qml.probs(wires=0)],
+        trainable_params=[0],
+    )
+    device = qml.device("pauliprop.cpu", storage=storage)
+    with qml.Tracker(device) as tracker:
+        values, jacobian = device.execute_and_compute_derivatives(tape)
+    assert values[:2] == (0.0, 0.0)
+    assert values[2] == pytest.approx((0.75, 0.25), abs=1e-12)
+    assert jacobian[:2] == (0.0, 0.0)
+    assert jacobian[2] == pytest.approx((-np.sqrt(3) / 4, np.sqrt(3) / 4), abs=1e-12)
+    stats = tracker.history["pauli_stats"][0]
+    assert [measurement["generated_terms"] for measurement in stats[:2]] == [0, 0]

@@ -580,7 +580,7 @@ def test_structured_multiqubit_qnode_matches_default_qubit(wires):
 @pytest.mark.parametrize(
     "operation",
     [
-        lambda: qml.PhaseDamping(0.1, wires=0),
+        lambda: qml.GeneralizedAmplitudeDamping(0.1, 0.2, wires=0),
         lambda: qml.measurements.MidMeasureMP(wires=0),
     ],
 )

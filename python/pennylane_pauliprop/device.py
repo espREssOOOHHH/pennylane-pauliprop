@@ -28,7 +28,13 @@ _CLIFFORD = {
 }
 _ROTATIONS = {"RX", "RY", "RZ"}
 _PAULI_ROTATIONS = {"PauliRot", "MultiRZ", "IsingXX", "IsingYY", "IsingZZ"}
-_NOISE_CHANNELS = {"DepolarizingChannel", "AmplitudeDamping"}
+_NOISE_CHANNELS = {
+    "DepolarizingChannel",
+    "AmplitudeDamping",
+    "BitFlip",
+    "PhaseFlip",
+    "PhaseDamping",
+}
 _NOOPS = {"Identity", "GlobalPhase"}
 _DECOMPOSE = {
     "Rot",

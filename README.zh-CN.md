@@ -79,6 +79,9 @@ M7 开发分支在解析电路中支持 `qml.DepolarizingChannel(p, wires=wire)`
 PennyLane 的 QNode 和 `qml.execute` 在求导前检查每条原始 tape 的可训练槽位。
 直接调用 `Device.execute` 只计算前向值。
 
+M9 开发分支新增 `qml.BitFlip(p, wires=wire)`、`qml.PhaseFlip(p, wires=wire)`
+和 `qml.PhaseDamping(p, wires=wire)`，沿用固定概率和旋转参数求导规则。
+
 M8 开发分支支持无损 `qml.probs(wires=[...])`，每项结果最多测量 8 个 wire。
 概率索引的最高位对应请求中的第一个 wire。原生一阶 Jacobian、JVP 和 VJP
 使用 `diff_method="device"`，也可用 PennyLane 的 parameter-shift 或有限差分。

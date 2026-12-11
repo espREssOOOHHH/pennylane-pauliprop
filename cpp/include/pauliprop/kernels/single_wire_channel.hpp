@@ -3,13 +3,21 @@
 
 #include <pauliprop/storage/pauli_sum.hpp>
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 
 namespace pauliprop {
 
-enum class NoiseChannel : std::uint8_t { Depolarizing, AmplitudeDamping };
+enum class NoiseChannel : std::uint8_t {
+    Depolarizing,
+    AmplitudeDamping,
+    BitFlip,
+    PhaseFlip,
+    PhaseDamping,
+};
 
 class SingleWireChannel {
   public:
@@ -18,15 +26,33 @@ class SingleWireChannel {
             throw std::invalid_argument("Noise probability must be finite and in [0, 1]");
         }
         switch (channel) {
-        case NoiseChannel::Depolarizing:
-            longitudinal_ = 1.0 - ((4.0 * probability) / 3.0);
-            transverse_ = longitudinal_;
+        case NoiseChannel::Depolarizing: {
+            const auto scale = 1.0 - ((4.0 * probability) / 3.0);
+            diagonal_ = {scale, scale, scale};
             break;
-        case NoiseChannel::AmplitudeDamping:
-            longitudinal_ = 1.0 - probability;
-            transverse_ = std::sqrt(longitudinal_);
+        }
+        case NoiseChannel::AmplitudeDamping: {
+            const auto z_scale = 1.0 - probability;
+            const auto xy_scale = std::sqrt(z_scale);
+            diagonal_ = {xy_scale, xy_scale, z_scale};
             identity_shift_ = probability;
             break;
+        }
+        case NoiseChannel::BitFlip: {
+            const auto scale = 1.0 - (2.0 * probability);
+            diagonal_ = {1.0, scale, scale};
+            break;
+        }
+        case NoiseChannel::PhaseFlip: {
+            const auto scale = 1.0 - (2.0 * probability);
+            diagonal_ = {scale, scale, 1.0};
+            break;
+        }
+        case NoiseChannel::PhaseDamping: {
+            const auto scale = std::sqrt(1.0 - probability);
+            diagonal_ = {scale, scale, 1.0};
+            break;
+        }
         default:
             throw std::invalid_argument("Invalid noise channel");
         }
@@ -43,7 +69,7 @@ class SingleWireChannel {
             emit(term);
             return;
         }
-        const auto scale = factor == Pauli::Z ? longitudinal_ : transverse_;
+        const auto scale = diagonal_[static_cast<std::size_t>(factor) - 1U];
         if (scale != 0.0) {
             emit(Term<Word>{term.word, term.coeff * scale});
         }
@@ -56,8 +82,8 @@ class SingleWireChannel {
 
   private:
     Wire wire_;
-    Scalar transverse_ = 0.0;
-    Scalar longitudinal_ = 0.0;
+    // Stores the X, Y, Z scales. Identity is handled directly.
+    std::array<Scalar, 3> diagonal_{};
     Scalar identity_shift_ = 0.0;
 };
 
