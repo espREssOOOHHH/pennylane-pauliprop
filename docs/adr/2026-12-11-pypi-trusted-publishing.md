@@ -18,7 +18,11 @@ Use the existing wheel candidate workflow and add a tag-driven publication chain
    `vMAJOR.MINOR.PATCH` tag against `pyproject.toml` and Git ancestry before
    any distribution is built. Branch pushes, PRs and manual runs can prepare
    candidates. Index publication runs on the tag push only.
-2. The workflow publishes only the checksummed `.whl` and `.tar.gz` files from `pauliprop-release-candidate` to TestPyPI using OIDC.
+2. The workflow publishes only the checksummed `.whl` and `.tar.gz` files from the verified candidate to TestPyPI using OIDC.
+   The assemble job uploads an attempt-specific artifact and returns its
+   immutable ID and the manifest digest. A separate job downloads by ID and
+   checks the manifest and files. Wheel regression and the publishers use the
+   same artifact ID.
 3. After the TestPyPI upload, a GitHub `pypi` Environment approval gates publication of those same files to PyPI using OIDC.
 4. The GitHub Release is created only after the PyPI job succeeds, using the same candidate and its build/checksum metadata.
 
