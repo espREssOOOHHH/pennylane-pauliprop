@@ -1094,6 +1094,28 @@ void require_channel_image(const ChannelMapCase& fixture, std::size_t factor) {
     }
 }
 
+template <typename Sum> void require_m9_channel_images(const ChannelMapCase& fixture, Wire wire) {
+    constexpr std::array factors{Pauli::I, Pauli::X, Pauli::Y, Pauli::Z};
+    const auto width = static_cast<Wire>(wire + 1U);
+    const Circuit circuit{
+        width,
+        BasisState::zero(width),
+        {SingleWireChannel{wire, fixture.channel, fixture.probability}},
+    };
+    for (std::size_t index = 0; index < factors.size(); ++index) {
+        CAPTURE(wire, fixture.channel, fixture.probability, index);
+        Word word{width};
+        word.set(static_cast<Wire>(wire - 1U), Pauli::Y);
+        word.set(wire, factors.at(index));
+        const auto result = propagate<Sum>(circuit, Observable{{word, 1.0}});
+        const auto expected = fixture.diagonal.at(index);
+        const auto count = static_cast<std::size_t>(expected != 0.0);
+        REQUIRE((result.stats.generated_terms == count));
+        REQUIRE((result.terms.size() == count));
+        require_term(result, word.to_string(), expected);
+    }
+}
+
 Observable channel_collision_observable() {
     constexpr Wire wires = 13;
     constexpr std::size_t spectators = 2048;
@@ -1143,7 +1165,6 @@ TEST_CASE("Fixed channels map every local Pauli and preserve the spectator", "[T
 TEMPLATE_TEST_CASE("M9 channels preserve scaled Pauli images across limb boundaries", "[T45]",
                    HashPauliSum<Word>, SortedPauliSum<Word>) {
     using enum NoiseChannel;
-    using enum Pauli;
     constexpr std::array fixtures{
         ChannelMapCase{BitFlip, 0.0, {1.0, 1.0, 1.0, 1.0}, 0.0},
         ChannelMapCase{BitFlip, 0.25, {1.0, 1.0, 0.5, 0.5}, 0.0},
@@ -1159,27 +1180,9 @@ TEMPLATE_TEST_CASE("M9 channels preserve scaled Pauli images across limb boundar
         ChannelMapCase{PhaseDamping, 0.75, {1.0, 0.5, 0.5, 1.0}, 0.0},
         ChannelMapCase{PhaseDamping, 1.0, {1.0, 0.0, 0.0, 1.0}, 0.0},
     };
-    constexpr std::array factors{I, X, Y, Z};
-    for (const Wire wire : std::array<Wire, 3>{64, 128, 256}) {
-        const auto width = static_cast<Wire>(wire + 1U);
-        for (const auto& fixture : fixtures) {
-            const Circuit circuit{
-                width,
-                BasisState::zero(width),
-                {SingleWireChannel{wire, fixture.channel, fixture.probability}},
-            };
-            for (std::size_t index = 0; index < factors.size(); ++index) {
-                CAPTURE(wire, fixture.channel, fixture.probability, index);
-                Word word{width};
-                word.set(static_cast<Wire>(wire - 1U), Y);
-                word.set(wire, factors.at(index));
-                const auto result = propagate<TestType>(circuit, Observable{{word, 1.0}});
-                const auto expected = fixture.diagonal.at(index);
-                const auto count = static_cast<std::size_t>(expected != 0.0);
-                REQUIRE((result.stats.generated_terms == count));
-                REQUIRE((result.terms.size() == count));
-                require_term(result, word.to_string(), expected);
-            }
+    for (const auto& fixture : fixtures) {
+        for (const Wire wire : std::array<Wire, 3>{64, 128, 256}) {
+            require_m9_channel_images<TestType>(fixture, wire);
         }
     }
 }

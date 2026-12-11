@@ -411,3 +411,18 @@ WSL2 Ubuntu 24.04 x86_64、Clang 18.1.3、CPython 3.12.3 通过
 macOS 为 0.423/0.358 毫秒，WSL2 为 1.029/1.010 毫秒。
 用例脚本及 M9a、M9 的原始 JSON 位于本机临时目录
 `/tmp/pauliprop-m9-bench.tQSZE7`。
+
+### WSL2 全量验证补跑
+
+首次远端 CI 的 LLVM 18 检查报出 T45 测试函数复杂度超限。把
+单个通道与目标 wire 的断言提取到测试辅助函数后，测试矩阵保持完整。
+
+在 WSL2 测试目录使用同版 LLVM 工具、CPython 3.12.3 和项目锁定依赖，
+为两套隔离环境安装 JAX 0.7.1、JAXlib 0.7.1 和 PyTorch 2.15.0+cpu。
+独立 Release 配置 wheel 的插件冒烟和 758 项 pytest 全部通过，
+两项 Autograd ComplexWarning 与 macOS 结果一致。
+ASan/UBSan 和 TSan 均通过各 67 项 CTest。
+质量门禁执行 `./scripts/check.sh`。离线预装 `uv.lock` 中的开发依赖，
+在临时工具目录为 `uv sync` 增加 `--inexact`，以在重建扩展时保留两个
+可选框架，仓库脚本沿用原有配置。原生用例使用
+`./scripts/check-core.sh core-test core-test-release` 和独立 sanitizer presets。
