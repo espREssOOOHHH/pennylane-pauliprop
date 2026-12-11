@@ -117,10 +117,12 @@ def test_qnode_probability_jacobian_matches_dense_reference(method):
         (qml.PhaseDamping, [1, 0, 0, 0], [0, 0, 0, 1]),
     ],
 )
+@pytest.mark.parametrize("width", [None, 65, 129, 257, 512])
 def test_native_probability_products_match_mixed_measurement_analytic_oracle(
-    channel, zero_input, one_input
+    channel, zero_input, one_input, width
 ):
-    device = qml.device("pauliprop.cpu", threads=4)
+    wires = None if width is None else [0, *range(2, width), 1]
+    device = qml.device("pauliprop.cpu", threads=4, wires=wires)
     angle = 0.37
     tape = qml.tape.QuantumScript(
         [qml.RY(angle, 0), qml.CNOT([0, 1]), channel(0.2, 1)],

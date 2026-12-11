@@ -1116,6 +1116,29 @@ template <typename Sum> void require_m9_channel_images(const ChannelMapCase& fix
     }
 }
 
+Observable m9_candidate_observable() {
+    constexpr Wire width = 13;
+    constexpr Wire target = 12;
+    constexpr std::size_t spectator_words = 1024;
+    constexpr std::array factors{Pauli::I, Pauli::X, Pauli::Y, Pauli::Z};
+    Observable observable;
+    observable.reserve(spectator_words * factors.size());
+    for (std::size_t bits = 0; bits < spectator_words; ++bits) {
+        Word word{width};
+        for (Wire wire = 0; wire < 10; ++wire) {
+            if ((bits & (1U << wire)) != 0U) {
+                word.set(wire, Pauli::Z);
+            }
+        }
+        const auto coefficient = bits % 2U == 0 ? 0.25 : 0.125;
+        for (const auto factor : factors) {
+            word.set(target, factor);
+            observable.push_back({word, coefficient});
+        }
+    }
+    return observable;
+}
+
 Observable channel_collision_observable() {
     constexpr Wire wires = 13;
     constexpr std::size_t spectators = 2048;
@@ -1230,4 +1253,34 @@ TEMPLATE_TEST_CASE("Channel-generated collisions preserve counts across candidat
     }
     options.max_terms = 6143;
     REQUIRE_THROWS_AS(propagate<TestType>(circuit, observable, options), ResourceLimitError);
+}
+
+TEMPLATE_TEST_CASE("M9 active candidate workers preserve strict zeros and pruning", "[T48]",
+                   HashPauliSum<Word>, SortedPauliSum<Word>) {
+    using enum NoiseChannel;
+    const auto observable = m9_candidate_observable();
+    PropagationOptions options;
+    options.min_abs_coeff = 0.25;
+    options.max_terms = observable.size();
+    const std::array channels{
+        SingleWireChannel{12, BitFlip, 0.5},
+        SingleWireChannel{12, PhaseFlip, 0.5},
+        SingleWireChannel{12, PhaseDamping, 1.0},
+    };
+    for (std::size_t index = 0; index < channels.size(); ++index) {
+        CAPTURE(index);
+        const Circuit circuit{
+            13,
+            BasisState::zero(13),
+            {channels.at(index)},
+        };
+        const auto serial = propagate<TestType>(circuit, observable, options);
+        REQUIRE((serial.terms.size() == 1024));
+        REQUIRE(
+            (propagation_statistics(serial.stats) == std::tuple{128.0, 16.0, 4096, 2048, 0, 1024}));
+        for (const std::size_t threads : {1, 2, 4, 8}) {
+            CAPTURE(threads);
+            require_candidate_result<TestType>(circuit, observable, options, serial, threads);
+        }
+    }
 }

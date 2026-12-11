@@ -643,7 +643,7 @@ S3 升级为 S1 时须用 ADR 明确最低 OS、ABI、支持的 Python 版本及
 
 测量 forward/gradient wall time、peak RSS/workspace bytes、term count、吞吐率、discarded stats、相对 L2/最大绝对梯度误差、方向 cosine（零向量需单独标记）、VQE 优化 loss。保存硬件、编译器、flags、commit、seed、运行配置、warm-up、样本数量及原始记录。建议每个 case 预热后至少 5 次计时，报告 median 与离散程度。对 OOM/超时明确标注，不能省略失败 case。无损只执行资源允许的子集；近似按误差–时间–内存 Pareto 前沿比较。
 
-P0 性能验收：至少完成单线程和多线程报告；C++ 核心与 Python overhead 分开；记录与 Julia 对比，不预设固定 speedup。正式性能 KPI 在 M2 测出基线后制定，避免虚构目标值。P1 可要求代表性 workload 有确定、可复现的改进且数值精度不退化。
+P0 性能验收：至少完成单线程和多线程报告；C++ 核心与 Python overhead 分开；记录与 Julia 对比，不预设固定 speedup。验收阈值应以受控主机的实测基线为依据，并在优化前登记。P1 可要求代表性 workload 有确定、可复现的改进且数值精度不退化。
 
 macOS arm64 与 WSL2 Linux x86_64 各自做新旧提交的同机配对。记录 OS、CPU/vCPU、
 内存、WSL2 资源限额与 swap、编译器和并行设置。M9 之后的性能验收使用

@@ -409,8 +409,8 @@ WSL2 Ubuntu 24.04 x86_64、Clang 18.1.3、CPython 3.12.3 通过
 固定 BLAS 线程，预热两次并记录 21 次采样。两平台的 1/4 线程输出一致，
 同时记录中位数、MAD 和 PMR 峰值。PhaseDamping 的 1/4 线程中位数在
 macOS 为 0.423/0.358 毫秒，WSL2 为 1.029/1.010 毫秒。
-用例脚本及 M9a、M9 的原始 JSON 位于本机临时目录
-`/tmp/pauliprop-m9-bench.tQSZE7`。
+用例脚本、两台机器的 M9a/M9 原始 JSON 与核验来源已归档至
+[基准记录](docs/research/2026-12-11_m9-benchmark.md)。
 
 ### WSL2 全量验证补跑
 
@@ -426,3 +426,24 @@ ASan/UBSan 和 TSan 均通过各 67 项 CTest。
 在临时工具目录为 `uv sync` 增加 `--inexact`，以在重建扩展时保留两个
 可选框架，仓库脚本沿用原有配置。原生用例使用
 `./scripts/check-core.sh core-test core-test-release` 和独立 sanitizer presets。
+
+### M9 独立审查整改
+
+审查基线为 `979c3adb0a9f9ea4885330358e73ae37a3e08e87ffff399c2d3224bec40b2da5`。
+M9-01 的真实 PennyLane QNode 测试确认，五种固定通道在四种执行方式下
+拒绝概率数组，标量概率与旋转广播可一起使用。现有实现符合该契约。
+
+- M9-02 固化三种新增通道的门序、严格零、Local 权重限制和独立测量
+  VJP，覆盖单独与联合导数入口以及阈值等号与相邻浮点值。
+- M9-03 在 4096 项的单一 observable 上检查活跃候选、截断和
+  Hash/Sorted 的 1/2/4/8 线程结果，另测单测量 PMR 失败后同设备重试。
+- M9-04 增加真实 QNode 的变换、Torch/JAX、动态及多字宽 wire、反序
+  概率混合导数和相位阻尼与振幅阻尼组合。
+- M9-05 将基准版本与原始样本归档到 [M9 基准记录](docs/research/2026-12-11_m9-benchmark.md)。
+
+macOS 的 `./scripts/check.sh` 通过 69 项 CTest 和 859 项 pytest，
+跳过 19 项未安装 Torch/JAX 的可选测试。WSL2 的隔离 wheel 测试使用
+已验证的同功能源码二进制，运行整改后的测试集，通过插件冒烟和
+878 项 pytest，零跳过。
+WSL2 的完整质量门禁也通过 878 项 pytest，零跳过，并通过 69 项
+Debug CTest。Release、ASan/UBSan 和 TSan 各通过 69 项 CTest。

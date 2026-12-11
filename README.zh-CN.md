@@ -26,9 +26,9 @@ flowchart LR
 python -m pip install "/path/to/pennylane_pauliprop-0.0.2-cp313-cp313-macosx_15_0_arm64.whl"
 ```
 
-v0.0.2 候选构建覆盖标准 CPython 3.12、3.13 和 3.14，目标为 Linux x86_64
-（manylinux_2_28）及 macOS 15 或更新版本的 arm64 平台。设备运行无需 Julia。
-候选构建产物可在 CI 的 **Release candidate wheels** 工作流中查看。参见 [v0.0.2 候选版本说明](docs/2026-12-07_v0.0.2-release-notes.md)。
+v0.0.2 已提供标准 CPython 3.12、3.13 和 3.14 的 wheel，覆盖 Linux x86_64
+（manylinux_2_28）及 macOS 15 或更新版本的 arm64。设备运行无需 Julia。
+参见 [v0.0.2 发布页](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2)。
 
 从源码安装时，先安装支持 C++20 的编译器和 CMake 3.25 或更新版本，再进入源码目录执行以下命令。构建后端会安装所需的 Python 构建依赖。
 
