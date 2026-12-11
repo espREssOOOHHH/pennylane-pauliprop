@@ -20,21 +20,25 @@ flowchart LR
 
 ## Installation
 
-Use Python 3.12–3.14. Install a compatible wheel from the [GitHub Releases page](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases) if one is available for your platform and Python version.
+Install from [PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) using standard CPython 3.12–3.14.
+Official wheels support Linux and WSL2 x86_64 (glibc 2.28+) and macOS 15+ arm64.
 
 ```sh
-python -m pip install "/path/to/pennylane_pauliprop-0.0.2-cp313-cp313-macosx_15_0_arm64.whl"
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.4
 ```
 
-The v0.0.2 release provides wheels for standard CPython 3.12, 3.13, and 3.14
-on Linux x86_64 (manylinux_2_28) and macOS 15 or later on arm64.
-The installed device runs without Julia. See the [v0.0.2 release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2).
-
-To build from source, install a C++20 compiler and CMake 3.25 or newer, then run the following from the source directory. The build backend installs the Python build dependencies.
+You can also download the matching wheel from the [v0.0.4 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4)
+and install it in the same virtual environment. For example, on macOS 15+
+with Apple Silicon and CPython 3.13:
 
 ```sh
-python -m pip install .
+python -m pip install ./pennylane_pauliprop-0.0.4-cp313-cp313-macosx_15_0_arm64.whl
 ```
+
+Julia is unnecessary at runtime. The [installation guide](docs/2026-12-09_installation.md#english)
+covers wheel selection, integrity checks, building from source, and a first run.
 
 ## Python usage
 
@@ -80,7 +84,7 @@ and ApproximateRewind is unavailable for circuits containing a channel.
 PennyLane's QNode and `qml.execute` check the trainable slots of every original
 tape before differentiation. Direct `Device.execute` evaluates forward values.
 
-The M9 development branch adds `qml.BitFlip(p, wires=wire)`,
+Version 0.0.4 adds `qml.BitFlip(p, wires=wire)`,
 `qml.PhaseFlip(p, wires=wire)`, and `qml.PhaseDamping(p, wires=wire)`
 with the same fixed-probability and rotation-gradient rules.
 

@@ -20,21 +20,23 @@ flowchart LR
 
 ## 安装
 
-使用 Python 3.12–3.14。如果 [GitHub Releases](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases) 提供与你的平台和 Python 版本匹配的 wheel，可下载后安装。
+使用标准 CPython 3.12–3.14 从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) 安装。
+官方 wheel 支持 Linux 和 WSL2 x86_64（glibc 2.28+）及 macOS 15+ arm64。
 
 ```sh
-python -m pip install "/path/to/pennylane_pauliprop-0.0.2-cp313-cp313-macosx_15_0_arm64.whl"
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.4
 ```
 
-v0.0.2 已提供标准 CPython 3.12、3.13 和 3.14 的 wheel，覆盖 Linux x86_64
-（manylinux_2_28）及 macOS 15 或更新版本的 arm64。设备运行无需 Julia。
-参见 [v0.0.2 发布页](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2)。
-
-从源码安装时，先安装支持 C++20 的编译器和 CMake 3.25 或更新版本，再进入源码目录执行以下命令。构建后端会安装所需的 Python 构建依赖。
+也可以从 [v0.0.4 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4) 下载匹配的 wheel，
+在同一虚拟环境中安装。以下以 macOS 15+、Apple Silicon 和 CPython 3.13 为例。
 
 ```sh
-python -m pip install .
+python -m pip install ./pennylane_pauliprop-0.0.4-cp313-cp313-macosx_15_0_arm64.whl
 ```
+
+设备运行无需 Julia。[安装教程](docs/2026-12-09_installation.md)包含选包、校验、源码构建及首次运行步骤。
 
 ## Python 用法
 
@@ -79,7 +81,7 @@ M7 开发分支在解析电路中支持 `qml.DepolarizingChannel(p, wires=wire)`
 PennyLane 的 QNode 和 `qml.execute` 在求导前检查每条原始 tape 的可训练槽位。
 直接调用 `Device.execute` 只计算前向值。
 
-M9 开发分支新增 `qml.BitFlip(p, wires=wire)`、`qml.PhaseFlip(p, wires=wire)`
+v0.0.4 新增 `qml.BitFlip(p, wires=wire)`、`qml.PhaseFlip(p, wires=wire)`
 和 `qml.PhaseDamping(p, wires=wire)`，沿用固定概率和旋转参数求导规则。
 
 M8 开发分支支持无损 `qml.probs(wires=[...])`，每项结果最多测量 8 个 wire。

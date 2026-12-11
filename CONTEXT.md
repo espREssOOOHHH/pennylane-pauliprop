@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-11（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M7 和 M8 已合入 `develop`，M8 整改基线为 `2ba1995`。SDS 为 `0.2.0-draft`。v0.0.2 已从 `main@a54fbd8` 正式发布。
+更新：2026-12-11（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M0–M9 已随 v0.0.4 发布。当前设计文档版本为 `0.2.0-draft`。
 
 ## 阶段与待验收
 
@@ -17,7 +17,7 @@
 | v0.0.2 | 已发布 | [GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2) 含 6 个正式 wheel、源码与校验清单；[发布 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48264785857) 通过 |
 | M9 | M9a、M9b 均已实现 | BitFlip、PhaseFlip、PhaseDamping 的 T45–T49 两平台本地验证见下文；[合并门禁运行记录](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions?query=branch%3Afeature%2F20261211-m9a-pauli-flips) |
 | v0.0.3 | 标签已触发发布流程 | `main@a6c5855`。首次运行遇到 macOS runner 分配失败，第二次候选包已上传但同任务回读找不到产物。两个索引上传均跳过，[运行记录](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48789509424)。 |
-| v0.0.4 | 发布准备 | 合入 `c92b4a2`，候选产物通过 ID 回读与校验后依次发布到 TestPyPI 和 PyPI。 |
+| v0.0.4 | 已发布 | 标签指向 `89e0843`。[发布 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48797034288) 重跑通过，[TestPyPI](https://test.pypi.org/project/pennylane-pauliprop/0.0.4/)、[PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) 和 [GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4) 均可获取。 |
 | M10–M11 | 条件立项 | M10 先做 Cached Reverse profiling；M11 需要具体双线噪声用例 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
@@ -449,3 +449,25 @@ macOS 的 `./scripts/check.sh` 通过 69 项 CTest 和 859 项 pytest，
 878 项 pytest，零跳过。
 WSL2 的完整质量门禁也通过 878 项 pytest，零跳过，并通过 69 项
 Debug CTest。Release、ASan/UBSan 和 TSan 各通过 69 项 CTest。
+
+## v0.0.4 发布与安装验证（2026-12-11）
+
+发布标签指向 `89e0843`。首次运行通过候选产物校验和 wheel 回归，
+TestPyPI 上传因 Sigstore Rekor 写入返回 HTTP 502 失败。重跑通过发布链，
+PyPI 于北京时间 22:22 完成上传。两索引各有 6 个 wheel 和 1 个 sdist，
+其 SHA-256 均与 GitHub Release 的 `SHA256SUMS` 一致。
+
+在源码目录外的全新虚拟环境中通过
+`python -m pip install --no-cache-dir --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.4`
+安装发布包，并将安装报告中的 wheel SHA-256 与 PyPI 元数据核对。WSL2
+指定 `--no-deps` 从 PyPI 安装本包，再从本地 wheel 缓存安装运行及测试依赖，以缩短公网下载时间。
+
+| 环境 | PyPI wheel 标签 | `scripts/check-wheel.py` | `pytest -ra` | `pip check` |
+| --- | --- | --- | --- | --- |
+| macOS arm64，CPython 3.13.18 | `cp313-cp313-macosx_15_0_arm64` | 通过 | 878 通过，零跳过 | 通过 |
+| WSL2 Ubuntu 24.04 x86_64，CPython 3.12.3 | `cp312-cp312-manylinux_2_28_x86_64` | 通过 | 878 通过，零跳过 | 通过 |
+
+测试使用 v0.0.4 标签下的 `scripts/check-wheel.py` 及 `tests/`，
+PennyLane 0.45.1、JAX 0.7.1 和 PyTorch 2.15.0（WSL2 为 CPU wheel）。
+两边均验证 `pauliprop.cpu` 加载及解析期望值、原生一阶梯度、概率、方差、
+固定概率噪声通道，并各出现两条 Autograd `ComplexWarning`。
