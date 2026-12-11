@@ -613,6 +613,21 @@ P0 性能验收：至少完成单线程和多线程报告；C++ 核心与 Python
 
 每个 PR 的 DoD：通过单元与集成测试、增加相应失败/边界 fixture、无新增 sanitizer 错误、公开 API 有文档、性能相关变更附 benchmark、语义变化记录 ADR。发布必须以全部 P0 测试实际执行通过为准；不能因文档列出功能即视为完成。
 
+### 13.1 PyPI Trusted Publishing
+
+PyPI 发布使用 GitHub Actions OIDC Trusted Publishing，不保存长期 PyPI API Token。项目的首次索引发布按新的稳定版本执行：tag 必须是 `v<pyproject.toml version>`，并指向已合入 `main` 且包含本工作流的提交。已发布到 GitHub 的 v0.0.2 tag 不改写，也不复用作正式 PyPI 上传。
+
+tag 工作流从同一 sdist 构建并验证正式 wheel，归档唯一 `pauliprop-release-candidate`。TestPyPI、PyPI 和 GitHub Release 均从此候选产物发布；上传前复核 `SHA256SUMS`，PyPI 目录只包含 wheel 与 sdist。顺序为质量门禁和候选验证、TestPyPI、人工检查及正式 PyPI Environment 审批、正式 PyPI、GitHub Release。两个发布环境只允许 `v*` tag；PyPI Environment 要求 reviewer。
+
+| ID | 验收条件 |
+|---|---|
+| P01 | Trusted Publisher 与 workflow/environment 身份完全匹配；workflow 仅用 OIDC，不读取或保存 PyPI API Token |
+| P02 | tag 和 `pyproject.toml` 版本一致；质量门禁、六个正式 wheel 的隔离安装回归、候选完整性检查均通过后才能进入 TestPyPI |
+| P03 | TestPyPI 收到同一候选的六个 wheel 和一个 sdist；人工确认索引文件并按隔离安装步骤验证后，才批准 `pypi` Environment |
+| P04 | PyPI 仅由受保护的 `pypi` Environment 上传同一候选的六个 wheel 和一个 sdist |
+| P05 | GitHub Release 仅在 PyPI 发布成功后创建，资产与发布候选逐字节一致；发布后核对索引文件及候选 SHA-256 |
+| P06 | PyPI 首发完成后，双语 README 才公开 `pip`/`uv` 安装命令及 wheel 支持范围 |
+
 ## 14. 风险、待决问题与 PoC
 
 | 风险 | 影响 | 缓解与决策门槛 |

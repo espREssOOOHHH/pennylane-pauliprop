@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-09（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M7 已合入 `develop`（`5cfae84`）。M8 在 `feature/20261209-m8-probabilities` 开发，沿用 `0.0.2` 开发版本。
+更新：2026-12-11（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M7/M8 已合入 `develop@2ba1995`。M9 在独立 feature 分支推进。v0.0.2 已从 `main@a54fbd8` 发布到 GitHub Releases；尚未发布到 PyPI。
 
 ## 阶段与待验收
 
@@ -14,6 +14,7 @@
 | M6 | 已完成发布候选及审查整改 | T35–T36。已实现候选构建、隔离 wheel 检查、许可和双语能力说明。候选矩阵及验收结果见 M6 记录 |
 | M7 | 独立审查整改完成 | T37–T39。退极化、振幅阻尼、对旋转参数的一阶微分和资源边界 |
 | M8 | 测量开发完成 | T40–T44。1–8 wire 计算基概率及一阶梯度；固定系数 Pauli 和的解析方差 |
+| PyPI 发布准备 | 配置完成，工作流待集成 | GitHub `testpypi`/`pypi` Environments 和两端 Pending Trusted Publishers 已登记；标签发布工作流在 `feature/20261211-pypi-publishing`，通过 actionlint 与本地标签门禁测试。待集成至 main 并授权新版本标签后验证仓库环境与 OIDC 实际上传 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
 
