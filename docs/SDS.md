@@ -7,7 +7,7 @@
 | 文档编号 | PP-SDS-001 |
 | 版本 | 0.2.0-draft |
 | 日期 | 2026-12-09 |
-| 本轮软件发布目标 | v0.0.2（M0–M8） |
+| 本轮软件发布目标 | v0.0.3（M0–M9） |
 | 项目暂定名 | `pennylane-pauliprop` |
 | C++ 核心库 | `libpauliprop` |
 | Device 名称 | `pauliprop.cpu` |
@@ -15,7 +15,7 @@
 | PennyLane 兼容基线 | 0.45.1 |
 | 最低 C++ 标准 | C++20 |
 
-> 本文为工程设计契约，不是已实现的软件说明。MUST/必须表示验收要求，SHOULD/应表示推荐设计，MAY/可表示可选扩展。P0/P1/P2 表示工程优先级，v0.0.2 的强制验收范围由 §13.1 定义。接口草图用于描述语义；实际实现与验证状态见 [CONTEXT.md](../CONTEXT.md)。重要设计修订记录在 [adr/](adr/)。本文件是唯一维护中的 SDS。
+> 本文为工程设计契约，不是已实现的软件说明。MUST/必须表示验收要求，SHOULD/应表示推荐设计，MAY/可表示可选扩展。P0/P1/P2 表示工程优先级，v0.0.2 的验收范围见 §13.1，v0.0.3 的首发流程见 §13.5。接口草图用于描述语义；实际实现与验证状态见 [CONTEXT.md](../CONTEXT.md)。重要设计修订记录在 [adr/](adr/)。本文件是唯一维护中的 SDS。
 
 ## 1. 目标、范围与成功标准
 
@@ -477,7 +477,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pennylane-pauliprop"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = ["pennylane>=0.45.1,<0.46"]
 
 [project.entry-points."pennylane.plugins"]
@@ -746,6 +746,21 @@ oracle 后立项。先选一个固定 CPTP 模型，如相关 XX flip，其中�
 两个 wire 的映射和候选上限。内部使用有界稀疏映射，沿用旋转梯度、
 门级截断、资源限制及 Rewind 拒绝规则。依赖 M9，若 M10 已交付则补
 checkpoint replay 回归。T55–T58 完成后再开放公共接口。
+
+### 13.5 v0.0.3 与 PyPI Trusted Publishing
+
+PyPI 发布使用 GitHub Actions OIDC Trusted Publishing，不保存长期 PyPI API Token。项目的首次索引发布在 v0.0.3 执行，覆盖 M0–M9 和 T01–T49：tag 必须是 `v<pyproject.toml version>`，并指向已合入 `main` 且包含本工作流的提交。已发布到 GitHub 的 v0.0.2 tag 不改写，也不复用作正式 PyPI 上传。
+
+tag 工作流从同一 sdist 构建并验证正式 wheel，归档唯一 `pauliprop-release-candidate`。TestPyPI、PyPI 和 GitHub Release 均从此候选产物发布；上传前复核 `SHA256SUMS`，PyPI 目录只包含 wheel 与 sdist。顺序为质量门禁和候选验证、TestPyPI、人工检查及正式 PyPI Environment 审批、正式 PyPI、GitHub Release。两个发布环境只允许 `v*` tag；PyPI Environment 要求 reviewer。
+
+| ID | 验收条件 |
+|---|---|
+| P01 | Trusted Publisher 与 workflow/environment 身份完全匹配；workflow 仅用 OIDC，不读取或保存 PyPI API Token |
+| P02 | tag 和 `pyproject.toml` 版本一致；质量门禁、六个正式 wheel 的隔离安装回归、候选完整性检查均通过后才能进入 TestPyPI |
+| P03 | TestPyPI 收到同一候选的六个 wheel 和一个 sdist；人工确认索引文件并按隔离安装步骤验证后，才批准 `pypi` Environment |
+| P04 | PyPI 仅由受保护的 `pypi` Environment 上传同一候选的六个 wheel 和一个 sdist |
+| P05 | GitHub Release 仅在 PyPI 发布成功后创建，资产与发布候选逐字节一致；发布后核对索引文件及候选 SHA-256 |
+| P06 | PyPI 首发完成后，双语 README 才公开 `pip`/`uv` 安装命令及 wheel 支持范围 |
 
 ## 14. 风险、待决问题与 PoC
 

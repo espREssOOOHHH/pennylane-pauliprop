@@ -59,6 +59,53 @@ def main():
         actual = qml.grad(lambda theta, index=measurement: circuit(theta)[index])(angle)
         assert math.isclose(actual, -math.sin(0.4), rel_tol=1e-12)
 
+    @qml.qnode(device, diff_method="device")
+    def noisy(theta):
+        qml.RY(theta, "control")
+        qml.AmplitudeDamping(0.25, "control")
+        return qml.expval(qml.Z("control"))
+
+    assert math.isclose(noisy(angle), 0.75 * math.cos(0.4) + 0.25, rel_tol=1e-12)
+    assert math.isclose(qml.grad(noisy)(angle), -0.75 * math.sin(0.4), rel_tol=1e-12)
+    assert math.isclose(noisy(math.pi), -0.5, rel_tol=1e-12)
+
+    @qml.qnode(device, diff_method="device")
+    def probabilities(theta):
+        qml.RY(theta, "control")
+        return qml.probs(wires=["control"])
+
+    distribution_values = probabilities(angle)
+    jacobian = qml.jacobian(probabilities)(angle)
+    assert distribution_values.shape == jacobian.shape == (2,)
+    assert math.isclose(distribution_values[0], math.cos(0.2) ** 2, rel_tol=1e-12)
+    assert math.isclose(distribution_values[1], math.sin(0.2) ** 2, rel_tol=1e-12)
+    assert math.isclose(jacobian[0], -math.sin(0.4) / 2, rel_tol=1e-12)
+    assert math.isclose(jacobian[1], math.sin(0.4) / 2, rel_tol=1e-12)
+
+    @qml.qnode(device, diff_method=None)
+    def variance():
+        return qml.var(1e8 * qml.Z("control") + qml.X("control"))
+
+    assert math.isclose(variance(), 1.0, rel_tol=1e-12)
+
+    @qml.qnode(device, diff_method="device")
+    def dephasing(theta):
+        qml.RY(theta, "control")
+        qml.PhaseDamping(0.75, "control")
+        return qml.expval(qml.X("control"))
+
+    @qml.qnode(device, diff_method=None)
+    def pauli_flips():
+        qml.Hadamard("control")
+        qml.PhaseFlip(0.25, "control")
+        qml.BitFlip(0.25, "target")
+        return qml.expval(qml.X("control")), qml.expval(qml.Z("target"))
+
+    assert math.isclose(dephasing(angle), 0.5 * math.sin(0.4), rel_tol=1e-12)
+    assert math.isclose(qml.grad(dephasing)(angle), 0.5 * math.cos(0.4), rel_tol=1e-12)
+    for value in pauli_flips():
+        assert math.isclose(value, 0.5, rel_tol=1e-12)
+
     print(f"Verified pennylane-pauliprop {installed.version} on Python {sys.version.split()[0]}")
 
 
