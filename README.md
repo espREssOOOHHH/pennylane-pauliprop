@@ -20,13 +20,13 @@ flowchart LR
 
 ## 安装
 
-在 [v0.0.2 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2)
+在 [v0.0.3 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.3)
 下载与你的 CPython 版本和平台匹配的 wheel，然后运行：
 
 ```sh
 python3.13 -m venv .venv
 source .venv/bin/activate
-python -m pip install ./pennylane_pauliprop-0.0.2-cp313-cp313-macosx_15_0_arm64.whl
+python -m pip install ./pennylane_pauliprop-0.0.3-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
 这条示例适用于 macOS 15+、Apple Silicon 和 CPython 3.13。正式 wheel 覆盖
@@ -77,6 +77,9 @@ v0.0.2 在解析电路中支持 `qml.DepolarizingChannel(p, wires=wire)`
 PennyLane 的 QNode 和 `qml.execute` 在求导前检查每条原始 tape 的可训练槽位。
 直接调用 `Device.execute` 只计算前向值。
 
+v0.0.3 新增 `qml.BitFlip`、`qml.PhaseFlip` 和 `qml.PhaseDamping`，
+沿用固定概率和旋转参数的一阶求导规则。
+
 v0.0.2 支持无损 `qml.probs(wires=[...])`，每项结果最多测量 8 个 wire。
 概率索引的最高位对应请求中的第一个 wire。原生一阶 Jacobian、JVP 和 VJP
 使用 `diff_method="device"`，也可用 PennyLane 的 parameter-shift 或有限差分。
@@ -113,13 +116,13 @@ flowchart LR
 ## Installation
 
 Download the wheel that matches your CPython version and platform from the
-[v0.0.2 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2).
+[v0.0.3 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.3).
 For example, on Apple Silicon with macOS 15+ and CPython 3.13:
 
 ```sh
 python3.13 -m venv .venv
 source .venv/bin/activate
-python -m pip install ./pennylane_pauliprop-0.0.2-cp313-cp313-macosx_15_0_arm64.whl
+python -m pip install ./pennylane_pauliprop-0.0.3-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
 Official wheels cover CPython 3.12–3.14 on Linux x86_64 (glibc 2.28+) and
@@ -170,6 +173,9 @@ rotation parameters in these circuits. Channel probabilities cannot be trained,
 and ApproximateRewind is unavailable for circuits containing a channel.
 PennyLane's QNode and `qml.execute` check the trainable slots of every original
 tape before differentiation. Direct `Device.execute` evaluates forward values.
+
+v0.0.3 adds `qml.BitFlip`, `qml.PhaseFlip`, and `qml.PhaseDamping` under the
+same fixed-probability and first-order rotation derivative rules.
 
 v0.0.2 supports lossless `qml.probs(wires=[...])` on up to
 eight measured wires per result. The first requested wire is the most significant

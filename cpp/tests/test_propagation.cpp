@@ -1094,6 +1094,51 @@ void require_channel_image(const ChannelMapCase& fixture, std::size_t factor) {
     }
 }
 
+template <typename Sum> void require_m9_channel_images(const ChannelMapCase& fixture, Wire wire) {
+    constexpr std::array factors{Pauli::I, Pauli::X, Pauli::Y, Pauli::Z};
+    const auto width = static_cast<Wire>(wire + 1U);
+    const Circuit circuit{
+        width,
+        BasisState::zero(width),
+        {SingleWireChannel{wire, fixture.channel, fixture.probability}},
+    };
+    for (std::size_t index = 0; index < factors.size(); ++index) {
+        CAPTURE(wire, fixture.channel, fixture.probability, index);
+        Word word{width};
+        word.set(static_cast<Wire>(wire - 1U), Pauli::Y);
+        word.set(wire, factors.at(index));
+        const auto result = propagate<Sum>(circuit, Observable{{word, 1.0}});
+        const auto expected = fixture.diagonal.at(index);
+        const auto count = static_cast<std::size_t>(expected != 0.0);
+        REQUIRE((result.stats.generated_terms == count));
+        REQUIRE((result.terms.size() == count));
+        require_term(result, word.to_string(), expected);
+    }
+}
+
+Observable m9_candidate_observable() {
+    constexpr Wire width = 13;
+    constexpr Wire target = 12;
+    constexpr std::size_t spectator_words = 1024;
+    constexpr std::array factors{Pauli::I, Pauli::X, Pauli::Y, Pauli::Z};
+    Observable observable;
+    observable.reserve(spectator_words * factors.size());
+    for (std::size_t bits = 0; bits < spectator_words; ++bits) {
+        Word word{width};
+        for (Wire wire = 0; wire < 10; ++wire) {
+            if ((bits & (1U << wire)) != 0U) {
+                word.set(wire, Pauli::Z);
+            }
+        }
+        const auto coefficient = bits % 2U == 0 ? 0.25 : 0.125;
+        for (const auto factor : factors) {
+            word.set(target, factor);
+            observable.push_back({word, coefficient});
+        }
+    }
+    return observable;
+}
+
 Observable channel_collision_observable() {
     constexpr Wire wires = 13;
     constexpr std::size_t spectators = 2048;
@@ -1136,6 +1181,31 @@ TEST_CASE("Fixed channels map every local Pauli and preserve the spectator", "[T
         for (std::size_t factor = 0; factor < fixture.diagonal.size(); ++factor) {
             CAPTURE(fixture.channel, fixture.probability, factor);
             require_channel_image(fixture, factor);
+        }
+    }
+}
+
+TEMPLATE_TEST_CASE("M9 channels preserve scaled Pauli images across limb boundaries", "[T45]",
+                   HashPauliSum<Word>, SortedPauliSum<Word>) {
+    using enum NoiseChannel;
+    constexpr std::array fixtures{
+        ChannelMapCase{BitFlip, 0.0, {1.0, 1.0, 1.0, 1.0}, 0.0},
+        ChannelMapCase{BitFlip, 0.25, {1.0, 1.0, 0.5, 0.5}, 0.0},
+        ChannelMapCase{BitFlip, 0.5, {1.0, 1.0, 0.0, 0.0}, 0.0},
+        ChannelMapCase{BitFlip, 1.0, {1.0, 1.0, -1.0, -1.0}, 0.0},
+        ChannelMapCase{PhaseFlip, 0.0, {1.0, 1.0, 1.0, 1.0}, 0.0},
+        ChannelMapCase{PhaseFlip, 0.25, {1.0, 0.5, 0.5, 1.0}, 0.0},
+        ChannelMapCase{PhaseFlip, 0.5, {1.0, 0.0, 0.0, 1.0}, 0.0},
+        ChannelMapCase{PhaseFlip, 1.0, {1.0, -1.0, -1.0, 1.0}, 0.0},
+        ChannelMapCase{PhaseDamping, 0.0, {1.0, 1.0, 1.0, 1.0}, 0.0},
+        ChannelMapCase{PhaseDamping, 0.25, {1.0, 0.8660254037844386, 0.8660254037844386, 1.0}, 0.0},
+        ChannelMapCase{PhaseDamping, 0.5, {1.0, 0.7071067811865476, 0.7071067811865476, 1.0}, 0.0},
+        ChannelMapCase{PhaseDamping, 0.75, {1.0, 0.5, 0.5, 1.0}, 0.0},
+        ChannelMapCase{PhaseDamping, 1.0, {1.0, 0.0, 0.0, 1.0}, 0.0},
+    };
+    for (const auto& fixture : fixtures) {
+        for (const Wire wire : std::array<Wire, 3>{64, 128, 256}) {
+            require_m9_channel_images<TestType>(fixture, wire);
         }
     }
 }
@@ -1183,4 +1253,34 @@ TEMPLATE_TEST_CASE("Channel-generated collisions preserve counts across candidat
     }
     options.max_terms = 6143;
     REQUIRE_THROWS_AS(propagate<TestType>(circuit, observable, options), ResourceLimitError);
+}
+
+TEMPLATE_TEST_CASE("M9 active candidate workers preserve strict zeros and pruning", "[T48]",
+                   HashPauliSum<Word>, SortedPauliSum<Word>) {
+    using enum NoiseChannel;
+    const auto observable = m9_candidate_observable();
+    PropagationOptions options;
+    options.min_abs_coeff = 0.25;
+    options.max_terms = observable.size();
+    const std::array channels{
+        SingleWireChannel{12, BitFlip, 0.5},
+        SingleWireChannel{12, PhaseFlip, 0.5},
+        SingleWireChannel{12, PhaseDamping, 1.0},
+    };
+    for (std::size_t index = 0; index < channels.size(); ++index) {
+        CAPTURE(index);
+        const Circuit circuit{
+            13,
+            BasisState::zero(13),
+            {channels.at(index)},
+        };
+        const auto serial = propagate<TestType>(circuit, observable, options);
+        REQUIRE((serial.terms.size() == 1024));
+        REQUIRE(
+            (propagation_statistics(serial.stats) == std::tuple{128.0, 16.0, 4096, 2048, 0, 1024}));
+        for (const std::size_t threads : {1, 2, 4, 8}) {
+            CAPTURE(threads);
+            require_candidate_result<TestType>(circuit, observable, options, serial, threads);
+        }
+    }
 }

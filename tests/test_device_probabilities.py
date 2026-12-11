@@ -108,17 +108,30 @@ def test_qnode_probability_jacobian_matches_dense_reference(method):
     np.testing.assert_allclose(qml.jacobian(ours)(angles), qml.jacobian(dense)(angles), atol=1e-7)
 
 
-def test_native_probability_products_match_mixed_measurement_analytic_oracle():
-    device = qml.device("pauliprop.cpu", threads=4)
+@pytest.mark.parametrize(
+    ("channel", "zero_input", "one_input"),
+    [
+        (qml.AmplitudeDamping, [1, 0, 0, 0], [0, 0.2, 0, 0.8]),
+        (qml.BitFlip, [0.8, 0, 0.2, 0], [0, 0.2, 0, 0.8]),
+        (qml.PhaseFlip, [1, 0, 0, 0], [0, 0, 0, 1]),
+        (qml.PhaseDamping, [1, 0, 0, 0], [0, 0, 0, 1]),
+    ],
+)
+@pytest.mark.parametrize("width", [None, 65, 129, 257, 512])
+def test_native_probability_products_match_mixed_measurement_analytic_oracle(
+    channel, zero_input, one_input, width
+):
+    wires = None if width is None else [0, *range(2, width), 1]
+    device = qml.device("pauliprop.cpu", threads=4, wires=wires)
     angle = 0.37
     tape = qml.tape.QuantumScript(
-        [qml.RY(angle, 0), qml.CNOT([0, 1]), qml.AmplitudeDamping(0.2, 1)],
+        [qml.RY(angle, 0), qml.CNOT([0, 1]), channel(0.2, 1)],
         [qml.expval(qml.Z(0)), qml.probs(wires=[1, 0])],
         trainable_params=[0],
     )
     excited = np.sin(angle / 2) ** 2
-    expected_p = np.array([1 - excited, 0.2 * excited, 0, 0.8 * excited])
-    expected_jac = np.sin(angle) / 2 * np.array([-1, 0.2, 0, 0.8])
+    expected_p = (1 - excited) * np.asarray(zero_input) + excited * np.asarray(one_input)
+    expected_jac = np.sin(angle) / 2 * (np.asarray(one_input) - np.asarray(zero_input))
     scalar_jac = -np.sin(angle)
     jacobian = device.compute_derivatives(tape)
     assert jacobian[0] == pytest.approx(scalar_jac)

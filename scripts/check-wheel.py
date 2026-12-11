@@ -88,6 +88,24 @@ def main():
 
     assert math.isclose(variance(), 1.0, rel_tol=1e-12)
 
+    @qml.qnode(device, diff_method="device")
+    def dephasing(theta):
+        qml.RY(theta, "control")
+        qml.PhaseDamping(0.75, "control")
+        return qml.expval(qml.X("control"))
+
+    @qml.qnode(device, diff_method=None)
+    def pauli_flips():
+        qml.Hadamard("control")
+        qml.PhaseFlip(0.25, "control")
+        qml.BitFlip(0.25, "target")
+        return qml.expval(qml.X("control")), qml.expval(qml.Z("target"))
+
+    assert math.isclose(dephasing(angle), 0.5 * math.sin(0.4), rel_tol=1e-12)
+    assert math.isclose(qml.grad(dephasing)(angle), 0.5 * math.cos(0.4), rel_tol=1e-12)
+    for value in pauli_flips():
+        assert math.isclose(value, 0.5, rel_tol=1e-12)
+
     print(f"Verified pennylane-pauliprop {installed.version} on Python {sys.version.split()[0]}")
 
 

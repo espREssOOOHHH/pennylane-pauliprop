@@ -1,4 +1,4 @@
-# 安装 PennyLane PauliProp v0.0.2
+# 安装 PennyLane PauliProp v0.0.3
 
 简体中文 · [English](#english)
 
@@ -10,7 +10,7 @@
 python3 -c 'import platform, sys; print(sys.implementation.name, platform.python_version(), platform.system(), platform.machine())'
 ```
 
-在 [GitHub Release v0.0.2](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2)
+在 [GitHub Release v0.0.3](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.3)
 的 **Assets** 中按以下规则选一个 `.whl`：
 
 | 你的环境 | 文件名的末尾标签 |
@@ -28,7 +28,7 @@ Mac 可尝试下方的源码安装，正式 wheel 矩阵以表格为准。
 arm64 的 Python 3.13 举例，请按需替换文件名和 Python 命令：
 
 ```sh
-wheel=pennylane_pauliprop-0.0.2-cp313-cp313-macosx_15_0_arm64.whl
+wheel=pennylane_pauliprop-0.0.3-cp313-cp313-macosx_15_0_arm64.whl
 awk -v file="$wheel" '$2 == file { print; found = 1 } END { if (!found) exit 1 }' SHA256SUMS > wheel.sha256 &&
   shasum -a 256 -c wheel.sha256
 
@@ -62,13 +62,13 @@ PY
 ## 4. 从源码安装
 
 准备支持 C++20 的编译器和 CMake 3.25+，下载同一 Release 中的
-`pennylane_pauliprop-0.0.2.tar.gz`。在虚拟环境内运行：
+`pennylane_pauliprop-0.0.3.tar.gz`。在虚拟环境内运行：
 
 ```sh
-python -m pip install ./pennylane_pauliprop-0.0.2.tar.gz
+python -m pip install ./pennylane_pauliprop-0.0.3.tar.gz
 ```
 
-也可以获取仓库的 `v0.0.2` 标签，在源码目录运行 `python -m pip install .`。
+也可以获取仓库的 `v0.0.3` 标签，在源码目录运行 `python -m pip install .`。
 pip 的隔离构建环境会安装 Python 构建依赖。原生 Windows 使用可用 C++20
 编译器的开发终端，例如 Visual Studio Developer PowerShell，并通过
 `py -3.13 -m venv .venv` 与 `.\.venv\Scripts\Activate.ps1` 创建并激活环境。
@@ -76,7 +76,7 @@ pip 的隔离构建环境会安装 Python 构建依赖。原生 Windows 使用�
 
 ## English
 
-Open [GitHub Release v0.0.2](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2)
+Open [GitHub Release v0.0.3](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.3)
 and download the matching wheel and `SHA256SUMS` from **Assets**.
 
 | Environment | Wheel platform tag |
@@ -91,7 +91,7 @@ substituting your wheel filename and interpreter. After installation, run the
 
 For a source installation, prepare a C++20 compiler and CMake 3.25+. Create
 and activate a virtual environment, then run
-`python -m pip install ./pennylane_pauliprop-0.0.2.tar.gz` with the Release
-source archive. Alternatively, check out tag `v0.0.2` and run
+`python -m pip install ./pennylane_pauliprop-0.0.3.tar.gz` with the Release
+source archive. Alternatively, check out tag `v0.0.3` and run
 `python -m pip install .` from the checkout. See the [README](../README.md#english)
 for device usage.

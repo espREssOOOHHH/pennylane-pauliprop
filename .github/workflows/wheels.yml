@@ -8,6 +8,8 @@ on:
       - develop
       - 'feature/*-m6-*'
       - 'release/**'
+    tags:
+      - 'v*'
   pull_request:
     branches:
       - develop
@@ -16,19 +18,41 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: wheels-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release-quality:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/ci.yml
 
   source:
     name: Source distribution
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+      - name: Validate stable tag and main ancestry
+        if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ||
+            "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Release tags must match a stable project version (v$version)."
+            exit 1
+          fi
+          git fetch origin refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::The tagged commit must be in the history of origin/main."
+            exit 1
+          fi
       - name: Build source distribution
         run: |
           python -m pip install uv==0.11.24
@@ -126,7 +150,7 @@ jobs:
             test ! -e "candidate/$(basename "$wheel")" || exit 1
             cp "$wheel" candidate/
           done
-          python scripts/check-release-candidate.py candidate --revision "$GITHUB_SHA"
+          python scripts/check-release-candidate.py candidate --revision "$(git rev-parse HEAD)"
       - uses: actions/upload-artifact@v4
         with:
           name: pauliprop-release-candidate
@@ -148,7 +172,7 @@ jobs:
 
   wheel-regression:
     name: Installed wheel regression (${{ matrix.python }}, ${{ matrix.os }})
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     needs: candidate
     strategy:
       fail-fast: false
@@ -189,16 +213,86 @@ jobs:
           "$test_python" -I "$GITHUB_WORKSPACE/scripts/check-wheel.py"
           "$test_python" -I -m pytest -ra "$GITHUB_WORKSPACE/tests"
 
+  publish-testpypi:
+    name: Publish verified candidate to TestPyPI
+    if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+    needs: [release-quality, candidate, wheel-regression]
+    runs-on: ubuntu-24.04
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/pennylane-pauliprop/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pauliprop-release-candidate
+          path: candidate
+      - name: Verify and prepare the validated distributions
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd candidate
+            sha256sum --strict --check SHA256SUMS
+          )
+          shopt -s nullglob
+          wheels=(candidate/*.whl)
+          sdists=(candidate/*.tar.gz)
+          test "${#wheels[@]}" -eq 6
+          test "${#sdists[@]}" -eq 1
+          mkdir -p dist
+          cp "${wheels[@]}" "${sdists[@]}" dist/
+      - name: Publish distributions
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          packages-dir: dist/
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    name: Publish verified candidate to PyPI
+    if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+    needs: [publish-testpypi]
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pennylane-pauliprop/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pauliprop-release-candidate
+          path: candidate
+      - name: Verify and prepare the validated distributions
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd candidate
+            sha256sum --strict --check SHA256SUMS
+          )
+          shopt -s nullglob
+          wheels=(candidate/*.whl)
+          sdists=(candidate/*.tar.gz)
+          test "${#wheels[@]}" -eq 6
+          test "${#sdists[@]}" -eq 1
+          mkdir -p dist
+          cp "${wheels[@]}" "${sdists[@]}" dist/
+      - name: Publish distributions
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          packages-dir: dist/
+
   publish:
     name: Publish verified wheels to GitHub Releases
-    if: github.ref == 'refs/heads/main'
-    needs: [release-quality, candidate, wheel-regression]
+    if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+    needs: [release-quality, candidate, wheel-regression, publish-pypi]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    concurrency:
-      group: publish-pauliprop-main
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -210,7 +304,7 @@ jobs:
         with:
           name: pauliprop-release-candidate
           path: release
-      - name: Publish a release for the version on main
+      - name: Publish a release for the verified tag
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -219,9 +313,13 @@ jobs:
           version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Version $version is not a stable release version."
-            exit 0
+            exit 1
           fi
-          tag="v$version"
+          tag="$GITHUB_REF_NAME"
+          if [[ "$tag" != "v$version" ]]; then
+            echo "::error::Tag $tag does not match project version $version."
+            exit 1
+          fi
           if is_draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
             if [[ "$is_draft" == true ]]; then
               echo "::error::Release $tag already has a draft. Inspect its assets before publishing."
@@ -235,11 +333,7 @@ jobs:
             cd release
             sha256sum --strict --check SHA256SUMS
           )
-          git fetch origin main --tags
-          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
-          if git show-ref --verify --quiet "refs/tags/$tag"; then
-            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
-          fi
+          test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$(git rev-parse HEAD)"
 
           notes=(--generate-notes)
           release_notes=(docs/*_"$tag"-release-notes.md)
@@ -247,7 +341,7 @@ jobs:
             test "${#release_notes[@]}" -eq 1
             notes=(--notes-file "${release_notes[0]}")
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" \
+          gh release create "$tag" --verify-tag \
             --title "PennyLane PauliProp $tag" "${notes[@]}" \
             release/*.whl release/*.tar.gz release/BUILD-INFO.txt release/SHA256SUMS
           gh release view "$tag" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
