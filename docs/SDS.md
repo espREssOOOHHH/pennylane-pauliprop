@@ -751,7 +751,8 @@ checkpoint replay 回归。T55–T58 完成后再开放公共接口。
 
 PyPI 发布使用 GitHub Actions OIDC Trusted Publishing，不保存长期 PyPI API Token。项目的首次索引发布在 v0.0.3 执行，覆盖 M0–M9 和 T01–T49：tag 必须是 `v<pyproject.toml version>`，并指向已合入 `main` 且包含本工作流的提交。已发布到 GitHub 的 v0.0.2 tag 不改写，也不复用作正式 PyPI 上传。
 
-tag 工作流从同一 sdist 构建并验证正式 wheel，归档唯一 `pauliprop-release-candidate`。TestPyPI、PyPI 和 GitHub Release 均从此候选产物发布；上传前复核 `SHA256SUMS`，PyPI 目录只包含 wheel 与 sdist。顺序为质量门禁和候选验证、TestPyPI、人工检查及正式 PyPI Environment 审批、正式 PyPI、GitHub Release。两个发布环境只允许 `v*` tag；PyPI Environment 要求 reviewer。
+tag 工作流从同一 sdist 构建并验证正式 wheel，每次构建归档一个带尝试编号的 `pauliprop-release-candidate-<attempt>`。
+独立验证 job 按上传返回的产物 ID 回读并核对清单摘要及文件。TestPyPI、PyPI 和 GitHub Release 均从此候选产物发布；上传前复核 `SHA256SUMS`，PyPI 目录只包含 wheel 与 sdist。顺序为质量门禁和候选验证、TestPyPI、人工检查及正式 PyPI Environment 审批、正式 PyPI、GitHub Release。两个发布环境只允许 `v*` tag；PyPI Environment 要求 reviewer。
 
 | ID | 验收条件 |
 |---|---|
