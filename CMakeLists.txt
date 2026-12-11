@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25...4.4)
 
-project(pennylane_pauliprop VERSION 0.0.3 LANGUAGES CXX)
+project(pennylane_pauliprop VERSION 0.0.4 LANGUAGES CXX)
 
 option(PAULIPROP_ENABLE_OPENMP "Enable OpenMP parallel kernels when available" OFF)
 option(PAULIPROP_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -102,4 +102,3 @@ if(PAULIPROP_BUILD_TESTS)
     include(Catch)
     catch_discover_tests(pauliprop_tests)
 endif()
-

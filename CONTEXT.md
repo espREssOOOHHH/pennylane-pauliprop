@@ -17,6 +17,7 @@
 | v0.0.2 | 已发布 | [GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.2) 含 6 个正式 wheel、源码与校验清单；[发布 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48264785857) 通过 |
 | M9 | M9a、M9b 均已实现 | BitFlip、PhaseFlip、PhaseDamping 的 T45–T49 两平台本地验证见下文；[合并门禁运行记录](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions?query=branch%3Afeature%2F20261211-m9a-pauli-flips) |
 | v0.0.3 | 标签已触发发布流程 | `main@a6c5855`。首次运行遇到 macOS runner 分配失败，第二次候选包已上传但同任务回读找不到产物。两个索引上传均跳过，[运行记录](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48789509424)。 |
+| v0.0.4 | 发布准备 | 合入 `c92b4a2`，候选产物通过 ID 回读与校验后依次发布到 TestPyPI 和 PyPI。 |
 | M10–M11 | 条件立项 | M10 先做 Cached Reverse profiling；M11 需要具体双线噪声用例 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
