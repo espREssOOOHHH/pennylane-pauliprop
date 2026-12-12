@@ -25,6 +25,7 @@ struct GradientOptions {
     GradientSemantics semantics = GradientSemantics::Exact;
     // Bounds live structural support and retained trace entries, not workspace bytes.
     std::size_t max_gradient_terms = 1'000'000;
+    std::optional<std::size_t> checkpoint_interval = std::nullopt;
 };
 
 struct GradientResult {
@@ -33,6 +34,7 @@ struct GradientResult {
     PropagationStats stats;
     bool near_truncation_boundary;
     std::optional<PropagationStats> rewind_stats = std::nullopt;
+    std::size_t recomputed_steps = 0;
 };
 
 namespace gradient_detail {
@@ -47,13 +49,14 @@ struct WorkingGradient {
     PropagationStats stats;
     bool near_truncation_boundary;
     std::optional<PropagationStats> rewind_stats = std::nullopt;
+    std::size_t recomputed_steps = 0;
 };
 
 inline GradientResult own_gradient(const WorkingGradient& result) {
     return {
         result.expectation,  std::vector<Scalar>(result.gradient.begin(), result.gradient.end()),
         result.stats,        result.near_truncation_boundary,
-        result.rewind_stats,
+        result.rewind_stats, result.recomputed_steps,
     };
 }
 using propagation_detail::RotationTrig;
@@ -62,6 +65,12 @@ template <typename Word>
 inline void validate_gradient(const BasicCircuit<Word>& circuit, const PropagationOptions& options,
                               const GradientOptions& gradient_options, bool jvp) {
     propagation_detail::validate_circuit(circuit, options);
+    if (gradient_options.checkpoint_interval &&
+        (*gradient_options.checkpoint_interval == 0 ||
+         gradient_options.semantics == GradientSemantics::ApproximateRewind)) {
+        throw std::invalid_argument(
+            "checkpoint_interval must be positive and requires Cached Reverse");
+    }
     switch (gradient_options.semantics) {
     case GradientSemantics::Exact:
         if (options.min_abs_coeff > 0.0 || options.max_weight) {
@@ -162,25 +171,122 @@ template <typename Word> struct TraceStep {
     RotationTrig trig;
     Coefficients<Word> primal;
     WordSupport<Word> support;
+
+    TraceStep(std::size_t index, const RotationTrig& rotation, std::pmr::memory_resource* memory)
+        : gate_index{index}, trig{rotation}, primal{memory}, support{memory} {}
+
+    TraceStep(const TraceStep&) = delete;
+    TraceStep& operator=(const TraceStep&) = delete;
+    TraceStep(TraceStep&&) = default;
+    TraceStep& operator=(TraceStep&&) = default;
+
+    [[nodiscard]] std::size_t entries() const {
+        return propagation_detail::checked_count_add(primal.size(), support.size());
+    }
+};
+
+template <typename Word> struct ReverseState {
+    Coefficients<Word> primal;
+    WordSupport<Word> support;
+    std::pmr::vector<Term<Word>>& terms;
+
+    [[nodiscard]] std::size_t entries() const {
+        return propagation_detail::checked_count_add(primal.size(), support.size());
+    }
+
+    void advance(const BasicOperation<Word>& gate, const RotationTrig& trig,
+                 const PropagationOptions& options, std::size_t available, WorkingGradient& result,
+                 TraceStep<Word>* saved, std::pmr::memory_resource* memory) {
+        using namespace propagation_detail;
+        const auto current = entries();
+        check_budget(current, available);
+        auto merged = apply_and_merge<Coefficients<Word>, Word>(gate, terms, trig, options,
+                                                                result.stats, memory);
+        auto retained = next_support(support, gate, trig, merged, options, available - current,
+                                     result.near_truncation_boundary);
+        truncate<Word>(merged, options, result.stats);
+        if (saved != nullptr) {
+            saved->primal.exchange_contents(primal);
+            saved->support.swap(support);
+        }
+        primal.exchange_contents(merged);
+        support.swap(retained);
+        primal.snapshot_into(terms);
+    }
 };
 
 template <typename Word>
-inline WorkingGradient
-cached_reverse(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> observable,
-               std::span<const std::size_t> slots, const PropagationOptions& options,
-               std::size_t budget, std::pmr::memory_resource* memory) {
-    using namespace propagation_detail;
-    auto primal = canonical_observable<Coefficients<Word>>(circuit, observable, options, memory);
-    WorkingGradient result{0.0, std::pmr::vector<Scalar>(slots.size(), memory), {}, false};
-    result.stats.peak_terms = primal.size();
-    auto terms = primal.workspace_snapshot(memory);
-    WordSupport<Word> support{memory};
-    check_budget(terms.size(), budget);
-    for (const auto& item : terms) {
-        support.insert(item.word);
+void reverse_step(const BasicCircuit<Word>& circuit, const TraceStep<Word>& step,
+                  std::span<const std::size_t> slots, WorkingGradient& result,
+                  std::pmr::vector<Term<Word>>& terms, Coefficients<Word>& dual,
+                  std::pmr::memory_resource* memory) {
+    const auto& gate = circuit.gates[step.gate_index];
+    const auto slot = std::lower_bound(slots.begin(), slots.end(), step.gate_index);
+    if (slot != slots.end() && *slot == step.gate_index) {
+        auto& component = result.gradient[static_cast<std::size_t>(slot - slots.begin())];
+        step.primal.snapshot_into(terms);
+        for (const auto& term : terms) {
+            visit_derivative(gate, term, step.trig, [&](const auto& mapped) {
+                component = detail::checked_sum(component, mapped.coeff * dual.find(mapped.word));
+            });
+        }
     }
 
-    std::pmr::vector<TraceStep<Word>> trace{memory};
+    Coefficients<Word> previous_dual{memory};
+    for (const auto& word : step.support) {
+        Scalar coefficient = 0.0;
+        propagation_detail::visit_expansion(gate, {word, 1.0}, step.trig, [&](const auto& mapped) {
+            coefficient = detail::checked_sum(coefficient, mapped.coeff * dual.find(mapped.word));
+        });
+        if (coefficient != 0.0) {
+            previous_dual.add(word, coefficient);
+        }
+    }
+    dual.exchange_contents(previous_dual);
+}
+
+template <typename Word>
+void drain_reverse_trace(const BasicCircuit<Word>& circuit,
+                         std::pmr::vector<TraceStep<Word>>& trace,
+                         std::span<const std::size_t> slots, WorkingGradient& result,
+                         std::pmr::vector<Term<Word>>& terms, Coefficients<Word>& dual,
+                         std::pmr::memory_resource* memory) {
+    while (!trace.empty()) {
+        reverse_step(circuit, trace.back(), slots, result, terms, dual, memory);
+        trace.pop_back();
+    }
+}
+
+template <typename Word>
+void replay_segment(const BasicCircuit<Word>& circuit, TraceStep<Word> checkpoint, std::size_t end,
+                    const PropagationOptions& options, std::size_t available,
+                    std::pmr::vector<Term<Word>>& terms, std::pmr::vector<TraceStep<Word>>& trace,
+                    WorkingGradient& replay, std::pmr::memory_resource* memory) {
+    using namespace propagation_detail;
+    ReverseState<Word> state{std::move(checkpoint.primal), std::move(checkpoint.support), terms};
+    state.primal.snapshot_into(terms);
+    for (std::size_t index = checkpoint.gate_index + 1; index > end; --index) {
+        const auto& gate = circuit.gates[index - 1];
+        if (is_noop(gate)) {
+            continue;
+        }
+        const auto trig = prepare_trig(gate);
+        const auto entries = state.entries();
+        trace.emplace_back(index - 1, trig, memory);
+        state.advance(gate, trig, options, available, replay, &trace.back(), memory);
+        available -= entries;
+    }
+}
+
+template <typename Word>
+std::size_t build_reverse_trace(const BasicCircuit<Word>& circuit,
+                                const PropagationOptions& options, const GradientOptions& gradient,
+                                ReverseState<Word>& state,
+                                std::pmr::vector<TraceStep<Word>>& stored, WorkingGradient& result,
+                                std::pmr::memory_resource* memory) {
+    using namespace propagation_detail;
+    const auto interval = gradient.checkpoint_interval.value_or(1);
+    std::size_t steps_to_save = 0;
     std::size_t cached = 0;
     for (std::size_t index = circuit.gates.size(); index > 0; --index) {
         const auto& gate = circuit.gates[index - 1];
@@ -188,62 +294,84 @@ cached_reverse(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> ob
             continue;
         }
         const auto trig = prepare_trig(gate);
-        auto merged = apply_and_merge<Coefficients<Word>, Word>(gate, terms, trig, options,
-                                                                result.stats, memory);
-        cached = checked_count_add(cached, checked_count_add(support.size(), primal.size()));
-        check_budget(cached, budget);
-        auto retained = next_support(support, gate, trig, merged, options, budget - cached,
-                                     result.near_truncation_boundary);
-        truncate<Word>(merged, options, result.stats);
-        trace.push_back({
-            index - 1,
-            trig,
-            Coefficients<Word>{memory},
-            WordSupport<Word>{memory},
-        });
-        trace.back().primal.exchange_contents(primal);
-        trace.back().support.swap(support);
-        primal.exchange_contents(merged);
-        support.swap(retained);
-        primal.snapshot_into(terms);
+        TraceStep<Word>* saved = nullptr;
+        if (steps_to_save == 0) {
+            stored.emplace_back(index - 1, trig, memory);
+            saved = &stored.back();
+            steps_to_save = interval;
+        }
+        state.advance(gate, trig, options, gradient.max_gradient_terms - cached, result, saved,
+                      memory);
+        if (saved != nullptr) {
+            cached += saved->entries();
+        }
+        --steps_to_save;
     }
-    result.expectation = overlap<Word>(terms, circuit.initial_state);
+    return cached;
+}
 
+template <typename Word>
+void replay_reverse_trace(const BasicCircuit<Word>& circuit, const PropagationOptions& options,
+                          std::span<const std::size_t> slots, std::size_t available,
+                          std::pmr::vector<TraceStep<Word>>& checkpoints, WorkingGradient& result,
+                          std::pmr::vector<Term<Word>>& terms, Coefficients<Word>& dual,
+                          std::pmr::memory_resource* memory) {
+    std::pmr::vector<TraceStep<Word>> trace{memory};
+    std::size_t end = 0;
+    while (!checkpoints.empty()) {
+        auto checkpoint = std::move(checkpoints.back());
+        checkpoints.pop_back();
+        available += checkpoint.entries();
+        const auto next_end = checkpoint.gate_index + 1;
+        // These diagnostics belong to the initial sweep. Replay uses fresh scratch counters.
+        WorkingGradient scratch{0.0, std::pmr::vector<Scalar>{memory}, {}, false};
+        replay_segment(circuit, std::move(checkpoint), end, options, available, terms, trace,
+                       scratch, memory);
+        result.recomputed_steps += trace.size();
+        drain_reverse_trace(circuit, trace, slots, result, terms, dual, memory);
+        end = next_end;
+    }
+}
+
+template <typename Word>
+inline WorkingGradient
+cached_reverse(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> observable,
+               std::span<const std::size_t> slots, const PropagationOptions& options,
+               const GradientOptions& gradient, std::pmr::memory_resource* memory) {
+    using namespace propagation_detail;
+    WorkingGradient result{0.0, std::pmr::vector<Scalar>(slots.size(), memory), {}, false};
+    std::pmr::vector<Term<Word>> terms{memory};
+    std::pmr::vector<TraceStep<Word>> stored{memory};
     Coefficients<Word> dual{memory};
-    for (const auto& word : support) {
-        const auto coeff = overlap_word(word, circuit.initial_state);
-        if (coeff != 0.0) {
-            dual.add(word, coeff);
+    const auto cached = [&] {
+        ReverseState<Word> state{
+            canonical_observable<Coefficients<Word>>(circuit, observable, options, memory),
+            WordSupport<Word>{memory},
+            terms,
+        };
+        result.stats.peak_terms = state.primal.size();
+        state.primal.snapshot_into(terms);
+        check_budget(terms.size(), gradient.max_gradient_terms);
+        for (const auto& item : terms) {
+            state.support.insert(item.word);
         }
-    }
-    while (!trace.empty()) {
-        const auto& step = trace.back();
-        const auto& gate = circuit.gates[step.gate_index];
-        const auto slot = std::lower_bound(slots.begin(), slots.end(), step.gate_index);
-        if (slot != slots.end() && *slot == step.gate_index) {
-            auto& component = result.gradient[static_cast<std::size_t>(slot - slots.begin())];
-            step.primal.snapshot_into(terms);
-            for (const auto& term : terms) {
-                visit_derivative(gate, term, step.trig, [&](const auto& mapped) {
-                    component =
-                        detail::checked_sum(component, mapped.coeff * dual.find(mapped.word));
-                });
+        const auto count =
+            build_reverse_trace(circuit, options, gradient, state, stored, result, memory);
+        result.expectation = overlap<Word>(terms, circuit.initial_state);
+        for (const auto& word : state.support) {
+            const auto coeff = overlap_word(word, circuit.initial_state);
+            if (coeff != 0.0) {
+                dual.add(word, coeff);
             }
         }
+        return count;
+    }();
 
-        Coefficients<Word> previous_dual{memory};
-        for (const auto& word : step.support) {
-            Scalar coefficient = 0.0;
-            visit_expansion(gate, {word, 1.0}, step.trig, [&](const auto& mapped) {
-                coefficient =
-                    detail::checked_sum(coefficient, mapped.coeff * dual.find(mapped.word));
-            });
-            if (coefficient != 0.0) {
-                previous_dual.add(word, coefficient);
-            }
-        }
-        dual.exchange_contents(previous_dual);
-        trace.pop_back();
+    if (gradient.checkpoint_interval) {
+        replay_reverse_trace(circuit, options, slots, gradient.max_gradient_terms - cached, stored,
+                             result, terms, dual, memory);
+    } else {
+        drain_reverse_trace(circuit, stored, slots, result, terms, dual, memory);
     }
     return result;
 }
@@ -414,8 +542,7 @@ template <typename Word>
         return rewind_in_workspace(circuit, observable, slots, options,
                                    gradient_options.max_gradient_terms, memory);
     }
-    return cached_reverse(circuit, observable, slots, options, gradient_options.max_gradient_terms,
-                          memory);
+    return cached_reverse(circuit, observable, slots, options, gradient_options, memory);
 }
 
 template <typename Word>

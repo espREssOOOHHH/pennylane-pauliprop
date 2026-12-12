@@ -14,6 +14,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -263,4 +264,252 @@ TEST_CASE("Ordered VJP windows release retained gradient rows on worker budget f
     std::pmr::vector<std::byte> retry{&workspace};
     retry.resize(window_budget);
     CHECK((workspace.peak_bytes() == window_budget));
+}
+
+TEST_CASE("Checkpoint replay preserves exact gradients across segments", "[T50]") {
+    PropagationWord generator{65};
+    generator.set(64, Pauli::Y);
+    PropagationWord word{65};
+    word.set(64, Pauli::X);
+    const std::array observable{Term{word, 1.0}};
+    const std::array<std::size_t, 4> slots{0, 2, 3, 5};
+    const Circuit circuit{
+        65,
+        BasisState::zero(65),
+        {
+            PauliRotationOperation{generator, 0.4},
+            IdentityOperation{},
+            PauliRotationOperation{generator, -0.4},
+            GlobalPhaseOperation{},
+            IdentityOperation{},
+            PauliRotationOperation{generator, 0.0},
+        },
+    };
+    const auto full = differentiate(circuit, observable, slots);
+    for (const std::size_t interval : {1, 2, 4, 99}) {
+        const auto replay = differentiate(circuit, observable, slots, {},
+                                          {GradientSemantics::Exact, 1000, interval});
+        CAPTURE(interval);
+        CHECK(replay.expectation == 0.0);
+        CHECK(replay.gradient == std::vector<Scalar>{1.0, 1.0, 0.0, 1.0});
+        CHECK(replay.gradient == full.gradient);
+        CHECK(replay.recomputed_steps == 3);
+    }
+    const Circuit empty{65, BasisState::zero(65), {}};
+    CHECK(differentiate(empty, observable, {}, {}, {GradientSemantics::Exact, 1000, 1})
+              .recomputed_steps == 0);
+}
+
+TEST_CASE("Local checkpoint replay matches the threshold and nonunitary map", "[T51]") {
+    constexpr Scalar angle = 0.3;
+    const auto generator = PropagationWord::from_string("Y");
+    const std::array observable{Term{PropagationWord::from_string("Z"), 1.0}};
+    const std::array<std::size_t, 1> slots{0};
+    const Circuit circuit{
+        1,
+        BasisState::zero(1),
+        {
+            PauliRotationOperation{generator, angle},
+            SingleWireChannel{0, NoiseChannel::AmplitudeDamping, 0.25},
+        },
+    };
+    PropagationOptions options;
+    options.min_abs_coeff = 0.75 * std::sin(angle);
+    options.max_weight = 1;
+    const auto full =
+        differentiate(circuit, observable, slots, options, {GradientSemantics::LocalTruncated});
+    const auto replay = differentiate(circuit, observable, slots, options,
+                                      {GradientSemantics::LocalTruncated, 1000, 1});
+    CHECK(replay.expectation == Catch::Approx(0.25 + (0.75 * std::cos(angle))));
+    CHECK(replay.gradient[0] == Catch::Approx(-0.75 * std::sin(angle)));
+    CHECK(replay.expectation == full.expectation);
+    CHECK(replay.gradient == full.gradient);
+    CHECK(replay.near_truncation_boundary);
+    CHECK(replay.near_truncation_boundary == full.near_truncation_boundary);
+    CHECK(replay.stats.generated_terms == full.stats.generated_terms);
+    CHECK(replay.stats.discarded_terms == full.stats.discarded_terms);
+    CHECK(replay.recomputed_steps == 2);
+}
+
+TEST_CASE("Checkpoint budgets cover retained boundaries and segment trace", "[T52]") {
+    const auto generator = PropagationWord::from_string("Y");
+    Circuit circuit{1, BasisState::zero(1), {}};
+    circuit.gates.assign(64, PauliRotationOperation{generator, 0.2});
+    const std::array observable{Term{PropagationWord::from_string("Z"), 1.0}};
+    const std::array<std::size_t, 1> slots{0};
+    const auto full = differentiate(circuit, observable, slots);
+    GradientOptions checkpoint{GradientSemantics::Exact, 1000, 8};
+    CHECK(full.gradient == differentiate(circuit, observable, slots, {}, checkpoint).gradient);
+    CHECK_THROWS_AS(
+        differentiate(circuit, observable, slots, {}, {GradientSemantics::Exact, 1000, 0}),
+        std::invalid_argument);
+    checkpoint.max_gradient_terms = 64;
+    CHECK(full.gradient == differentiate(circuit, observable, slots, {}, checkpoint).gradient);
+    CHECK_THROWS_AS(differentiate(circuit, observable, slots, {}, {GradientSemantics::Exact, 64}),
+                    ResourceLimitError);
+    checkpoint.max_gradient_terms = 32;
+    CHECK_THROWS_AS(differentiate(circuit, observable, slots, {}, checkpoint), ResourceLimitError);
+    checkpoint.max_gradient_terms = 64;
+    CHECK(full.gradient == differentiate(circuit, observable, slots, {}, checkpoint).gradient);
+}
+
+namespace {
+
+void check_checkpoint_row(std::size_t index, const gradient_detail::WorkingGradient& result) {
+    CHECK(result.recomputed_steps == 11);
+    CHECK(result.gradient[0] == Catch::Approx(-static_cast<Scalar>(index + 1) * std::sin(1.1)));
+}
+
+void run_checkpoint_windows(WorkspaceResource& workspace) {
+    const auto generator = PauliWord<1>::from_string("Y");
+    BasicCircuit<PauliWord<1>> circuit{1, BasisState::zero(1), {}};
+    circuit.gates.assign(11, BasicPauliRotation<PauliWord<1>>{generator, 0.1});
+    const std::array<std::size_t, 1> slots{0};
+    std::vector<std::size_t> order;
+    const auto consume = [&](std::size_t index, const auto& result) {
+        order.push_back(index);
+        check_checkpoint_row(index, result);
+    };
+    bool fail = true;
+    const auto compute = [&](std::size_t index) {
+        using Word = PauliWord<1>;
+        const std::array observable{Term{Word::from_string("Z"), static_cast<Scalar>(index + 1)}};
+        const std::size_t budget = fail && index == 2 ? 1 : 1000;
+        return gradient_detail::differentiate_in_workspace<Word>(
+            circuit, observable, slots, {}, {GradientSemantics::Exact, budget, 4}, &workspace);
+    };
+    CHECK_THROWS_AS(worker_detail::compute_ordered_windows(8, 4, &workspace, compute, consume),
+                    ResourceLimitError);
+    CHECK(order == std::vector<std::size_t>{0, 1});
+    fail = false;
+    std::vector<std::vector<std::size_t>> orders;
+    for (const std::size_t threads : {1, 2, 4, 8}) {
+        order.clear();
+        worker_detail::compute_ordered_windows(8, threads, &workspace, compute, consume);
+        orders.push_back(order);
+    }
+    const std::vector<std::size_t> expected{0, 1, 2, 3, 4, 5, 6, 7};
+    CHECK(orders == std::vector(4, expected));
+}
+
+} // namespace
+
+TEST_CASE("Checkpoint windows release scratch and preserve measurement order", "[T52]") {
+    WorkspaceResource workspace{window_budget};
+    run_checkpoint_windows(workspace);
+    std::pmr::vector<std::byte> retry{&workspace};
+    retry.resize(window_budget);
+    CHECK(workspace.peak_bytes() == window_budget);
+}
+
+static_assert(!std::is_copy_constructible_v<gradient_detail::TraceStep<PauliWord<1>>>);
+static_assert(!std::is_copy_assignable_v<gradient_detail::TraceStep<PauliWord<1>>>);
+
+namespace {
+
+using ReplayWord = PauliWord<1>;
+
+std::size_t exercise_checkpoint_sweeps(const BasicCircuit<ReplayWord>& circuit,
+                                       WorkspaceResource& workspace, bool fail_replay) {
+    using namespace gradient_detail;
+    const std::array<std::size_t, 1> slots{0};
+    const GradientOptions options{GradientSemantics::Exact, 1000, 99};
+    WorkingGradient result{0.0, std::pmr::vector<Scalar>(1, &workspace), {}, false};
+    std::pmr::vector<Term<ReplayWord>> terms{&workspace};
+    std::pmr::vector<TraceStep<ReplayWord>> checkpoints{&workspace};
+    Coefficients<ReplayWord> dual{&workspace};
+    const auto cached = [&] {
+        ReverseState<ReplayWord> state{
+            Coefficients<ReplayWord>{&workspace},
+            WordSupport<ReplayWord>{&workspace},
+            terms,
+        };
+        const auto word = ReplayWord::from_string("Z");
+        state.primal.add(word, 1.0);
+        state.support.insert(word);
+        state.primal.snapshot_into(terms);
+        const auto count =
+            build_reverse_trace(circuit, {}, options, state, checkpoints, result, &workspace);
+        dual.add(word, 1.0);
+        return count;
+    }();
+    if (fail_replay) {
+        CHECK_THROWS_AS(replay_reverse_trace(circuit, {}, slots,
+                                             options.max_gradient_terms - cached, checkpoints,
+                                             result, terms, dual, &workspace),
+                        ResourceLimitError);
+    }
+    return workspace.peak_bytes();
+}
+
+} // namespace
+
+TEST_CASE("Checkpoint replay PMR failure releases the entire workspace", "[T52]") {
+    BasicCircuit<ReplayWord> circuit{1, BasisState::zero(1), {}};
+    circuit.gates.assign(64, BasicPauliRotation<ReplayWord>{ReplayWord::from_string("Y"), 0.2});
+    WorkspaceResource initial;
+    const auto peak = exercise_checkpoint_sweeps(circuit, initial, false);
+    WorkspaceResource limited{peak};
+    exercise_checkpoint_sweeps(circuit, limited, true);
+    std::pmr::vector<std::byte> retry{&limited};
+    retry.resize(peak);
+    CHECK(limited.peak_bytes() == peak);
+}
+
+TEST_CASE("Checkpoint replay retains the damping shift exactly at the cutoff", "[T51]") {
+    const auto generator = ReplayWord::from_string("Y");
+    const BasicCircuit<ReplayWord> circuit{
+        1,
+        BasisState::zero(1),
+        {
+            BasicPauliRotation<ReplayWord>{generator, 0.2},
+            SingleWireChannel{0, NoiseChannel::AmplitudeDamping, 0.25},
+        },
+    };
+    const std::array observable{Term{ReplayWord::from_string("Z"), 1.0}};
+    const std::array<std::size_t, 1> slots{0};
+    for (const auto threshold : {std::nextafter(0.25, 0.0), 0.25, std::nextafter(0.25, 1.0)}) {
+        PropagationOptions options;
+        options.min_abs_coeff = threshold;
+        options.max_weight = 1;
+        const auto result = gradient_detail::differentiate_in_workspace<ReplayWord>(
+            circuit, observable, slots, options, {GradientSemantics::LocalTruncated, 1000, 1},
+            std::pmr::get_default_resource());
+        const auto shift = threshold <= 0.25 ? 0.25 : 0.0;
+        CHECK((result.expectation == Catch::Approx(shift + (0.75 * std::cos(0.2)))));
+        CHECK((result.gradient[0] == Catch::Approx(-0.75 * std::sin(0.2))));
+        CHECK(result.near_truncation_boundary);
+    }
+}
+
+namespace {
+
+void check_checkpoint_interval(const BasicCircuit<ReplayWord>& circuit, std::size_t interval) {
+    const std::array observable{Term{ReplayWord::from_string("Z"), 1.0}};
+    const std::array<std::size_t, 1> slots{0};
+    const GradientOptions options{GradientSemantics::Exact, 1000, interval};
+    WorkspaceResource measure;
+    const auto run = [&](WorkspaceResource& memory) {
+        return gradient_detail::differentiate_in_workspace<ReplayWord>(circuit, observable, slots,
+                                                                       {}, options, &memory);
+    };
+    {
+        const auto result = run(measure);
+        CHECK(result.recomputed_steps == 12);
+        CHECK(result.gradient[0] == Catch::Approx(-std::sin(2.4)));
+    }
+    WorkspaceResource exact{measure.peak_bytes()};
+    CHECK(run(exact).recomputed_steps == 12);
+    WorkspaceResource below{measure.peak_bytes() - 1};
+    CHECK_THROWS_AS(run(below), ResourceLimitError);
+}
+
+} // namespace
+
+TEST_CASE("Checkpoint boundary intervals keep replay and PMR accounting", "[T52]") {
+    BasicCircuit<ReplayWord> circuit{1, BasisState::zero(1), {}};
+    circuit.gates.assign(12, BasicPauliRotation<ReplayWord>{ReplayWord::from_string("Y"), 0.2});
+    for (const std::size_t interval : {1, 12, 13}) {
+        check_checkpoint_interval(circuit, interval);
+    }
 }

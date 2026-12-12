@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-11（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M0–M9 已随 v0.0.4 发布。当前设计文档版本为 `0.2.0-draft`。
+更新：2026-12-12（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M0–M9 已随 v0.0.4 发布。当前设计文档版本为 `0.2.0-draft`。
 
 ## 阶段与待验收
 
@@ -18,7 +18,8 @@
 | M9 | M9a、M9b 均已实现 | BitFlip、PhaseFlip、PhaseDamping 的 T45–T49 两平台本地验证见下文；[合并门禁运行记录](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions?query=branch%3Afeature%2F20261211-m9a-pauli-flips) |
 | v0.0.3 | 标签已触发发布流程 | `main@a6c5855`。首次运行遇到 macOS runner 分配失败，第二次候选包已上传但同任务回读找不到产物。两个索引上传均跳过，[运行记录](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48789509424)。 |
 | v0.0.4 | 已发布 | 标签指向 `89e0843`。[发布 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48797034288) 重跑通过，[TestPyPI](https://test.pypi.org/project/pennylane-pauliprop/0.0.4/)、[PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) 和 [GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4) 均可获取。 |
-| M10–M11 | 条件立项 | M10 先做 Cached Reverse profiling；M11 需要具体双线噪声用例 |
+| M10 | 开发与独立审计整改完成 | 本机与 WSL2 通过 T50–T54。预登记 Exact 和 Local 负载的间隔 16、32 均达标。见 [M10 ADR](docs/adr/2026-12-12_m10-checkpoint-recompute.md)。 |
+| M11 | 条件立项 | 需要具体双线噪声用例 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
 
@@ -471,3 +472,43 @@ PyPI 于北京时间 22:22 完成上传。两索引各有 6 个 wheel 和 1 个 
 PennyLane 0.45.1、JAX 0.7.1 和 PyTorch 2.15.0（WSL2 为 CPU wheel）。
 两边均验证 `pauliprop.cpu` 加载及解析期望值、原生一阶梯度、概率、方差、
 固定概率噪声通道，并各出现两条 Autograd `ComplexWarning`。
+
+## M10b Cached Reverse checkpoint/recompute（2026-12-12）
+
+验证基线为 `feature/20261212-m10-checkpoint-recompute` 的 M10b 工作区，
+从 `9d94437` 开始。默认保存完整 trace。设置 `checkpoint_interval`
+后按非 no-op 门分段，保存 primal 和结构 support。反向逐段重放并统计
+Tracker 的 `recomputed_steps`。JVP 走 Forward AD。
+
+- T50、T51 在 `cpp/tests/test_gradient.cpp` 和
+  `tests/test_checkpoint.py` 验证分段边界、跨 limb、结构零、含噪
+  Local 截断、数值边界与独立测量。
+- T52 验证存活词条和 PMR 预算、1/2/4/8 线程、异常清理和重试。
+  本机与 WSL2 的 Debug、ASan/UBSan 和 TSan 各通过 73 项 CTest。
+- T53 验证单独与联合 Jacobian/JVP/VJP、混合测量、异构 batch、
+  共享参数及 Autograd、JAX 和 PyTorch。macOS CPython 3.13.18 和
+  WSL2 CPython 3.12.3 的 Release 扩展各通过 893 项 pytest，零跳过。
+  两边各有两条已知 Autograd `ComplexWarning`。
+- T54 使用 PennyLane 0.45.1 的 Device 接口，macOS Clang 23.1.6 和
+  WSL2 Clang 18.1.3 各测 24 组负载。预登记负载的间隔 16、32 均
+  达到 PMR 至少降低 25% 及中位耗时至多 2.5 倍的门槛。
+  命令、复测数据和小负载结果见 [M10 ADR](docs/adr/2026-12-12_m10-checkpoint-recompute.md)。
+
+## M10 独立审计整改（2026-12-12）
+
+审计基线为 Git tree `cb0c5ff513ee7a5ae3ca215c2613f623d657fb03e0eb115dde7f7b0b9baa3045`。
+`TraceStep` 改为仅可移动，并增加从初始传播探测预算、仅在 replay
+阶段失败及完整复用 PMR 的回归。T50–T53 补足原生宽度、Local 多段
+固定 mask、跨 limb 混合概率、固定广播参数和框架噪声组合。
+静态断言在修复前复现了可复制的所有权问题。
+
+macOS arm64（CPython 3.13.18、Clang 23.1.6）和 WSL2 Ubuntu x86_64
+（CPython 3.12.3、Clang 18.1.3）使用新建 Release wheel 与 JAX、
+PyTorch 测试。两平台各通过 911 项 pytest，零跳过，并各通过
+76 项 Debug、ASan/UBSan 和 TSan CTest。测试保留两条 Autograd
+`ComplexWarning`。
+
+T54 自动验收双平台各 588 条样本，并对照四测量下的 1／4 线程配置。
+预登记的间隔 16 和 32 均通过两类负载的 PMR 和时间门槛。
+运行命令、原始 CSV、median/MAD 和二进制指纹见
+[M10 ADR 审计整改](docs/adr/2026-12-12_m10-checkpoint-recompute.md#独立审计整改)。

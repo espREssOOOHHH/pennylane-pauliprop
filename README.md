@@ -97,6 +97,16 @@ For lossless `qml.var(observable)` with up to 16 fixed real Pauli terms, use
 
 See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
 
+The M10 development branch supports `checkpoint_interval=16` for Exact and
+LocalTruncated Cached Reverse gradients. It saves segment boundaries and
+replays each segment during the reverse sweep. The default uses the full trace.
+For example, use `qml.device("pauliprop.cpu", wires=32, checkpoint_interval=16)`
+with `diff_method="device"`. The tracker sums replayed gates across native
+observables in `recomputed_steps`. JVP uses Forward AD. Parameter-shift and
+finite differences use forward propagation. Checkpointing requires Cached
+Reverse and rejects Approximate Rewind. An interval of 1 or a single segment
+can increase workspace use. Budget failures raise an exception.
+
 ## Software stack and references
 
 - C++20 core, CMake and nanobind for the Python extension, and scikit-build-core for packaging.

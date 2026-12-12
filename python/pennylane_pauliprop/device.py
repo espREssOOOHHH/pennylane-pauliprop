@@ -86,6 +86,7 @@ class PauliPropagationDevice(Device):
         gradient_engine="auto",
         gradient_semantics="exact",
         max_gradient_terms=1_000_000,
+        checkpoint_interval=None,
     ):
         if storage not in ("hash", "sorted"):
             raise ValueError("storage must be 'hash' or 'sorted'")
@@ -123,6 +124,15 @@ class PauliPropagationDevice(Device):
             or max_gradient_terms < 0
         ):
             raise ValueError("max_gradient_terms must be a non-negative integer")
+        if checkpoint_interval is not None:
+            if (
+                isinstance(checkpoint_interval, bool)
+                or not isinstance(checkpoint_interval, int)
+                or not 1 <= checkpoint_interval <= np.iinfo(np.uintp).max
+            ):
+                raise ValueError("checkpoint_interval must be a positive native integer")
+            if gradient_semantics == "approximate_rewind":
+                raise ValueError("checkpoint_interval requires the Cached Reverse engine")
         super().__init__(wires=wires, shots=None)
         self.min_abs_coeff = float(min_abs_coeff)
         self.max_weight = max_weight
@@ -132,6 +142,7 @@ class PauliPropagationDevice(Device):
         self.allow_approximate_finite_diff = allow_approximate_finite_diff
         self.gradient_semantics = gradient_semantics
         self.max_gradient_terms = max_gradient_terms
+        self.checkpoint_interval = checkpoint_interval
         self.storage = storage
         self.threads = threads
         self._validated_transforms = {
@@ -701,7 +712,7 @@ class PauliPropagationDevice(Device):
                         vector if kind == "jvp" else None,
                         vector if kind == "vjp" else None,
                     ),
-                    (self.max_workspace_bytes, self.tracker.active),
+                    (self.max_workspace_bytes, self.tracker.active, self.checkpoint_interval),
                 )
 
         values = []
@@ -709,7 +720,7 @@ class PauliPropagationDevice(Device):
         for tape, serialized, result in self._run_tape_jobs(
             jobs(), len(tapes), _core.differentiate_native
         ):
-            forward, derivative, stats, boundary, rewind_stats, peak = result
+            forward, derivative, stats, boundary, rewind_stats, peak, recomputed = result
             forward = self._restore_measurements(tape, serialized[0], forward)
             values.append(self._measurements(forward))
             if kind == "vjp":
@@ -737,6 +748,8 @@ class PauliPropagationDevice(Device):
                     "near_truncation_boundary": tuple(boundary),
                     "peak_workspace_bytes": peak,
                 }
+                if self.checkpoint_interval is not None:
+                    diagnostics["recomputed_steps"] = recomputed
                 if rewind_stats:
                     diagnostics["rewind_stats"] = tuple(
                         dict(zip(_STAT_NAMES, row, strict=True)) for row in rewind_stats
