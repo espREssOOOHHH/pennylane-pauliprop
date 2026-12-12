@@ -92,6 +92,15 @@ M8 开发分支支持无损 `qml.probs(wires=[...])`，每项结果最多测量 
 
 可运行 [VQE 示例](examples/vqe.py) 查看如何使用 parameter-shift 优化电路。
 
+M10 开发分支中的 Exact 和 LocalTruncated Cached Reverse 梯度可设置
+`checkpoint_interval=16`，保存段边界并在反向逐段重放。默认保存完整 trace。
+例如，使用 `qml.device("pauliprop.cpu", wires=32, checkpoint_interval=16)`
+并在 QNode 中指定 `diff_method="device"`。Tracker 的 `recomputed_steps`
+汇总每个 native observable 的重算门数。JVP 使用 Forward AD。
+parameter-shift 和有限差分沿用前向传播。启用 checkpoint 必须使用 Cached Reverse，
+与 Approximate Rewind 互斥。间隔为 1 或形成单段时，工作区可能增大。
+超过预算会抛出异常。
+
 ## 软件栈与参考资料
 
 - C++20 核心，使用 CMake 和 nanobind 构建 Python 扩展，使用 scikit-build-core 打包。
