@@ -128,6 +128,14 @@ std::optional<pauliprop::NoiseChannel> noise_channel(std::string_view name) {
     return std::nullopt;
 }
 
+pauliprop::CorrelatedXXFlip correlated_xx_flip(std::span<const pauliprop::Wire> wires,
+                                               pauliprop::Scalar probability) {
+    if (wires.size() != 2) {
+        throw std::invalid_argument("Correlated XX flip requires two wires");
+    }
+    return {{wires[0], wires[1]}, probability};
+}
+
 template <typename Word = pauliprop::PropagationWord>
 pauliprop::BasicCircuit<Word> make_circuit(std::uint32_t num_wires,
                                            const std::vector<pauliprop::Wire>& one_wires,
@@ -159,6 +167,8 @@ pauliprop::BasicCircuit<Word> make_circuit(std::uint32_t num_wires,
                    name == "IsingZZ" || name.starts_with("PauliRot:")) {
             const auto generator = multiwire_generator<Word>(num_wires, name, wires);
             circuit.gates.emplace_back(BasicPauliRotation<Word>{generator, parameter});
+        } else if (name == "CorrelatedXXFlip") {
+            circuit.gates.emplace_back(correlated_xx_flip(wires, parameter));
         } else if (const auto channel = noise_channel(name)) {
             if (wires.size() != 1) {
                 throw std::invalid_argument("Noise channel requires one wire");

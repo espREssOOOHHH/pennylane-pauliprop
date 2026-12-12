@@ -410,10 +410,11 @@ namespace {
 using ReplayWord = PauliWord<1>;
 
 std::size_t exercise_checkpoint_sweeps(const BasicCircuit<ReplayWord>& circuit,
-                                       WorkspaceResource& workspace, bool fail_replay) {
+                                       WorkspaceResource& workspace, bool fail_replay,
+                                       std::size_t term_budget = 1000) {
     using namespace gradient_detail;
     const std::array<std::size_t, 1> slots{0};
-    const GradientOptions options{GradientSemantics::Exact, 1000, 99};
+    const GradientOptions options{GradientSemantics::Exact, term_budget, 99};
     WorkingGradient result{0.0, std::pmr::vector<Scalar>(1, &workspace), {}, false};
     std::pmr::vector<Term<ReplayWord>> terms{&workspace};
     std::pmr::vector<TraceStep<ReplayWord>> checkpoints{&workspace};
@@ -424,7 +425,8 @@ std::size_t exercise_checkpoint_sweeps(const BasicCircuit<ReplayWord>& circuit,
             WordSupport<ReplayWord>{&workspace},
             terms,
         };
-        const auto word = ReplayWord::from_string("Z");
+        ReplayWord word{circuit.num_wires};
+        word.set(0, Pauli::Z);
         state.primal.add(word, 1.0);
         state.support.insert(word);
         state.primal.snapshot_into(terms);
@@ -512,4 +514,25 @@ TEST_CASE("Checkpoint boundary intervals keep replay and PMR accounting", "[T52]
     for (const std::size_t interval : {1, 12, 13}) {
         check_checkpoint_interval(circuit, interval);
     }
+}
+
+TEST_CASE("Correlated XX checkpoint can exhaust the term budget during replay", "[T57]") {
+    BasicCircuit<ReplayWord> circuit{2, BasisState::zero(2), {}};
+    ReplayWord rotation{2};
+    rotation.set(0, Pauli::Y);
+    for (std::size_t index = 0; index < 32; ++index) {
+        circuit.gates.emplace_back(BasicPauliRotation<ReplayWord>{rotation, 0.2});
+        circuit.gates.emplace_back(CorrelatedXXFlip{{0, 1}, 0.25});
+    }
+    WorkspaceResource workspace;
+    exercise_checkpoint_sweeps(circuit, workspace, true, 32);
+    WorkspaceResource ample;
+    const std::array observable{Term{ReplayWord::from_string("ZI"), 1.0}};
+    const std::array<std::size_t, 1> slots{0};
+    const auto full = gradient_detail::differentiate_in_workspace<ReplayWord>(
+        circuit, observable, slots, {}, {}, &ample);
+    const auto retry = gradient_detail::differentiate_in_workspace<ReplayWord>(
+        circuit, observable, slots, {}, {GradientSemantics::Exact, 1000, 99}, &workspace);
+    CHECK(retry.expectation == full.expectation);
+    CHECK(retry.gradient == full.gradient);
 }

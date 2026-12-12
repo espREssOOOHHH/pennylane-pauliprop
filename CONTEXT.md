@@ -19,7 +19,7 @@
 | v0.0.3 | 标签已触发发布流程 | `main@a6c5855`。首次运行遇到 macOS runner 分配失败，第二次候选包已上传但同任务回读找不到产物。两个索引上传均跳过，[运行记录](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48789509424)。 |
 | v0.0.4 | 已发布 | 标签指向 `89e0843`。[发布 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48797034288) 重跑通过，[TestPyPI](https://test.pypi.org/project/pennylane-pauliprop/0.0.4/)、[PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) 和 [GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4) 均可获取。 |
 | M10 | 开发与独立审计整改完成 | 本机与 WSL2 通过 T50–T54。预登记 Exact 和 Local 负载的间隔 16、32 均达标。见 [M10 ADR](docs/adr/2026-12-12_m10-checkpoint-recompute.md)。 |
-| M11 | 条件立项 | 需要具体双线噪声用例 |
+| M11 | Feature 分支完成 T55–T58 验证及审计整改 | 双线固定概率 CorrelatedXXFlip。用例、接口及基准见 [M11 ADR](docs/adr/2026-12-12_m11-correlated-xx-noise.md)。 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
 
@@ -512,3 +512,35 @@ T54 自动验收双平台各 588 条样本，并对照四测量下的 1／4 线�
 预登记的间隔 16 和 32 均通过两类负载的 PMR 和时间门槛。
 运行命令、原始 CSV、median/MAD 和二进制指纹见
 [M10 ADR 审计整改](docs/adr/2026-12-12_m10-checkpoint-recompute.md#独立审计整改)。
+
+## M11 固定双线相关 XX 翻转（2026-12-12）
+
+在 `feature/20261212-m11-correlated-xx-noise` 的 M11 工作区验证，
+基线为 `develop@2a020e8`。立项用例为 Bell 奇偶校验及重复纠缠层后的
+相关故障。实现 `CorrelatedXXFlip` 前，T55 的原生入口测试因无该门失败。
+随后完成通道的稀疏映射、旋转梯度、截断和 checkpoint 重放。
+
+- T55–T57 在 `tests/test_correlated_noise.py` 和
+  `cpp/tests/test_propagation.cpp` 覆盖全 Pauli 映射、四种概率、
+  反序与跨 limb、独立矩阵梯度和固定掩码、JVP/VJP、资源边界及重试。
+- macOS arm64（CPython 3.13.18、Clang 23.1.6）和 WSL2 Ubuntu x86_64
+  （CPython 3.12.3、Clang 18.1.3）各通过隔离 Release wheel 冒烟及
+  972 项 pytest，零跳过。Debug、ASan/UBSan 和 TSan 各通过
+  78 项 CTest。静态检查、Julia fixture 漂移检查及 VQE 冒烟通过。
+- T58 每个平台完成 12 组基准、共 84 个样本。稠密参考最大绝对误差
+  为 `7.22e-16`，原始数据和测量命令见 [M11 ADR](docs/adr/2026-12-12_m11-correlated-xx-noise.md#实测)。
+
+## M11 独立审计整改（2026-12-12）
+
+审计基线是工作树快照 `fd4cf17`。PennyLane 0.45.1 的前向
+`qml.execute` 在合法 tape 后放置非法概率数组时，旧代码返回了数组
+结果。构造时和每条原始 tape 的广播前校验都已覆盖该路径。
+T55–T57 扩展了实际 Pauli 词及带符号映射、跨 limb 的 Local 奇偶校验
+oracle、框架梯度、六种 derivative 入口以及重放预算和同设备重试。
+T58 拒绝非有限输出及形状不符，在独立子进程中计量各配置的 RSS，
+核对 12 组配置、每组七条样本以及线程数间的结果指纹。
+
+修订后的 macOS 和 WSL2 Release wheel 各通过冒烟和 1,048 项 pytest，
+零跳过，保留两条 Autograd `ComplexWarning`。全量 Debug、
+ASan/UBSan 和 TSan 基线各为 81 项，最终 M11 C++ 回归在三种配置均复跑。
+见 [M11 ADR 审计整改](docs/adr/2026-12-12_m11-correlated-xx-noise.md#独立审计整改)。

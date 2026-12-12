@@ -3,6 +3,7 @@
 
 #include <pauliprop/detail/ordered_workers.hpp>
 #include <pauliprop/kernels/clifford.hpp>
+#include <pauliprop/kernels/correlated_xx_flip.hpp>
 #include <pauliprop/kernels/pauli_rotation.hpp>
 #include <pauliprop/kernels/single_wire_channel.hpp>
 #include <pauliprop/storage/pauli_sum.hpp>
@@ -80,7 +81,7 @@ struct IdentityOperation {};
 struct GlobalPhaseOperation {};
 template <typename Word>
 using BasicOperation = std::variant<CliffordOperation, BasicPauliRotation<Word>, IdentityOperation,
-                                    GlobalPhaseOperation, SingleWireChannel>;
+                                    GlobalPhaseOperation, SingleWireChannel, CorrelatedXXFlip>;
 
 template <typename Word> struct BasicCircuit {
     std::uint32_t num_wires;
@@ -165,6 +166,11 @@ inline void validate_operation(const BasicOperation<Word>& operation, std::uint3
                 if (item.wire() >= num_wires) {
                     throw std::invalid_argument("Noise channel wire index is out of range");
                 }
+            } else if constexpr (std::is_same_v<Item, CorrelatedXXFlip>) {
+                const auto& wires = item.wires();
+                if (wires[0] >= num_wires || wires[1] >= num_wires) {
+                    throw std::invalid_argument("Noise channel wire index is out of range");
+                }
             }
         },
         operation);
@@ -187,6 +193,20 @@ template <typename Word>
 [[nodiscard]] inline bool is_noop(const BasicOperation<Word>& operation) noexcept {
     return std::holds_alternative<IdentityOperation>(operation) ||
            std::holds_alternative<GlobalPhaseOperation>(operation);
+}
+
+template <typename Channel, typename Word>
+[[nodiscard]] inline std::size_t count_noise_branches(const Channel& channel,
+                                                      std::span<const Term<Word>> terms) {
+    std::size_t result = 0;
+    for (const auto& item : terms) {
+        channel.visit_expansion(item, [&](const auto& branch) {
+            if (branch.coeff != 0.0) {
+                result = checked_count_add(result, 1);
+            }
+        });
+    }
+    return result;
 }
 
 template <typename Word>
@@ -216,15 +236,10 @@ template <typename Word>
         return result;
     }
     if (const auto* channel = std::get_if<SingleWireChannel>(&operation)) {
-        std::size_t result = 0;
-        for (const auto& item : terms) {
-            channel->visit_expansion(item, [&](const auto& branch) {
-                if (branch.coeff != 0.0) {
-                    result = checked_count_add(result, 1);
-                }
-            });
-        }
-        return result;
+        return count_noise_branches(*channel, terms);
+    }
+    if (const auto* channel = std::get_if<CorrelatedXXFlip>(&operation)) {
+        return count_noise_branches(*channel, terms);
     }
     return terms.size();
 }
@@ -274,7 +289,8 @@ void visit_expansion(const BasicOperation<Word>& operation, const Term<Word>& te
                 for (std::size_t index = 0; index < mapped.size; ++index) {
                     emit(mapped.terms[index]);
                 }
-            } else if constexpr (std::is_same_v<Item, SingleWireChannel>) {
+            } else if constexpr (std::is_same_v<Item, SingleWireChannel> ||
+                                 std::is_same_v<Item, CorrelatedXXFlip>) {
                 if (inverse) {
                     throw std::invalid_argument(
                         "Noise channels do not support inverse propagation");

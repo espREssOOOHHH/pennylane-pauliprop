@@ -88,6 +88,12 @@ Version 0.0.4 adds `qml.BitFlip(p, wires=wire)`,
 `qml.PhaseFlip(p, wires=wire)`, and `qml.PhaseDamping(p, wires=wire)`
 with the same fixed-probability and rotation-gradient rules.
 
+The M11 development branch adds `CorrelatedXXFlip` from
+`pennylane_pauliprop`. Call `CorrelatedXXFlip(0.25, wires=[0, 1])` inside a
+QNode to apply XX jointly with fixed probability 0.25. It preserves ZZ parity
+and can change the Z expectation on each wire. Native rotation gradients and
+checkpoint replay support this channel. See the [M11 ADR](docs/adr/2026-12-12_m11-correlated-xx-noise.md).
+
 The M8 development branch supports lossless `qml.probs(wires=[...])` on up to
 eight measured wires per result. The first requested wire is the most significant
 bit of the probability index. Use `diff_method="device"` for native first-order
