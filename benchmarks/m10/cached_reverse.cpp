@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
             if (sample < 0) {
                 continue;
             }
-            struct rusage usage{};
+            auto usage = rusage{};
             if (getrusage(RUSAGE_SELF, &usage) != 0) {
                 throw std::runtime_error("getrusage failed");
             }
