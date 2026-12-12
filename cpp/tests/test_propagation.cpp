@@ -1284,3 +1284,83 @@ TEMPLATE_TEST_CASE("M9 active candidate workers preserve strict zeros and prunin
         }
     }
 }
+
+TEST_CASE("Correlated XX preserves zero primals with a nonzero map", "[T55]") {
+    using Word = PauliWord<2>;
+    Word single{65};
+    single.set(64, Pauli::Z);
+    auto parity = single;
+    parity.set(63, Pauli::Z);
+    const auto channel = CorrelatedXXFlip{{64, 63}, 0.5};
+    const auto emitted = [&](const CorrelatedXXFlip& operation, const Word& word) {
+        std::vector<Term<Word>> result;
+        operation.visit_expansion(Term{word, 0.0},
+                                  [&](const auto& item) { result.push_back(item); });
+        return result;
+    };
+    CHECK(emitted(channel, single).empty());
+    const auto parity_zero = emitted(channel, parity);
+    REQUIRE(parity_zero.size() == 1);
+    CHECK(parity_zero.front().word == parity);
+    CHECK(parity_zero.front().coeff == 0.0);
+    const auto single_zero = emitted(CorrelatedXXFlip{{64, 63}, 0.25}, single);
+    REQUIRE(single_zero.size() == 1);
+    CHECK(single_zero.front().word == single);
+    CHECK(single_zero.front().coeff == 0.0);
+}
+
+TEST_CASE("Correlated XX counts only nonzero candidates", "[T55][T57]") {
+    using Word = PauliWord<2>;
+    Word single{65};
+    single.set(64, Pauli::Z);
+    auto parity = single;
+    parity.set(63, Pauli::Z);
+    const BasicCircuit<Word> circuit{65, BasisState::zero(65), {CorrelatedXXFlip{{64, 63}, 0.5}}};
+    const std::array input{Term{single, 1.0}, Term{parity, 0.5}};
+    const auto result = propagation_detail::propagate_sum<HashPauliSum<Word>, Word>(
+        circuit, input, {}, std::pmr::get_default_resource(), 1);
+    CHECK(result.first.size() == 1);
+    CHECK(result.first.find(parity) == 0.5);
+    CHECK(result.second.generated_terms == 1);
+}
+
+namespace {
+
+template <typename Sum>
+void check_correlated_xx_word(const BasicCircuit<PropagationWord>& circuit,
+                              const PropagationWord& word, Scalar expected) {
+    const std::array input{Term{word, 1.0}};
+    const auto [sum, stats] = propagation_detail::propagate_sum<Sum, PropagationWord>(
+        circuit, input, {}, std::pmr::get_default_resource(), 1);
+    CHECK(sum.size() == static_cast<std::size_t>(expected != 0.0));
+    CHECK(sum.find(word) == expected);
+    CHECK(stats.generated_terms == sum.size());
+}
+
+template <typename Sum>
+void check_correlated_xx_map(const std::array<Wire, 2>& wires, Scalar probability) {
+    constexpr Wire width = 129;
+    constexpr std::array factors{Pauli::I, Pauli::X, Pauli::Y, Pauli::Z};
+    constexpr std::array sign{1, 1, -1, -1};
+    const Circuit circuit{width, BasisState::zero(width), {CorrelatedXXFlip{wires, probability}}};
+    for (std::size_t first = 0; first < factors.size(); ++first) {
+        for (std::size_t second = 0; second < factors.size(); ++second) {
+            PropagationWord word{width};
+            word.set(4, Pauli::Y);
+            word.set(wires[0], factors[first]);
+            word.set(wires[1], factors[second]);
+            check_correlated_xx_word<Sum>(
+                circuit, word, (1.0 - probability) + (probability * sign[first] * sign[second]));
+        }
+    }
+}
+
+} // namespace
+
+TEMPLATE_TEST_CASE("Correlated XX preserves the whole Pauli word and signed coefficient", "[T55]",
+                   HashPauliSum<PropagationWord>, SortedPauliSum<PropagationWord>) {
+    for (const auto probability : {0.0, 0.25, 0.5, 1.0}) {
+        check_correlated_xx_map<TestType>({0, 128}, probability);
+        check_correlated_xx_map<TestType>({128, 0}, probability);
+    }
+}

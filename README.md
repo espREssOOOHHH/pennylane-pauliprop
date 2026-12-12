@@ -90,6 +90,12 @@ v0.0.2 支持无损 `qml.probs(wires=[...])`，每项结果最多测量 8 个 wi
 对最多含 16 项固定实系数 Pauli 和的无损 `qml.var(observable)`，
 请用 `diff_method=None`。
 
+M11 开发分支提供 `pennylane_pauliprop.CorrelatedXXFlip`。
+在 QNode 中调用 `CorrelatedXXFlip(0.25, wires=[0, 1])`，以固定概率
+0.25 同时对两条 wire 施加 X。该通道保留 ZZ 奇偶校验，可改变单线 Z
+期望值，支持原生旋转参数梯度和 checkpoint 重放。
+见 [M11 ADR](docs/adr/2026-12-12_m11-correlated-xx-noise.md)。
+
 可运行 [VQE 示例](examples/vqe.py) 查看如何使用 parameter-shift 优化电路。
 
 M10 开发分支中的 Exact 和 LocalTruncated Cached Reverse 梯度可设置
@@ -201,6 +207,12 @@ bit of the probability index. Use `diff_method="device"` for native first-order
 Jacobian, JVP and VJP, or use PennyLane parameter-shift or finite differences.
 For lossless `qml.var(observable)` with up to 16 fixed real Pauli terms, use
 `diff_method=None`.
+
+The M11 development branch adds `CorrelatedXXFlip` from
+`pennylane_pauliprop`. Call `CorrelatedXXFlip(0.25, wires=[0, 1])` inside a
+QNode to apply XX jointly with fixed probability 0.25. It preserves ZZ parity
+and can change the Z expectation on each wire. Native rotation gradients and
+checkpoint replay support this channel. See the [M11 ADR](docs/adr/2026-12-12_m11-correlated-xx-noise.md).
 
 See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
 

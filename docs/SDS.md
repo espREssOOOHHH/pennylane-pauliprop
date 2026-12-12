@@ -43,7 +43,7 @@
 | FR-12 | 安装包、CI、用户文档、许可证与来源记录 | P0 | T35–T36 |
 | FR-13a | 固定概率退极化、振幅阻尼及旋转参数的一阶梯度 | P1，v0.0.2 必测 | T37–T39 |
 | FR-13b | 新增固定概率单线通道及旋转参数的一阶梯度 | P1，M9 | T45–T49 |
-| FR-13c | 有实际用例的固定双线稀疏 PTM | P1，M11 条件立项 | T55–T58（预留） |
+| FR-13c | 固定双线相关 XX 翻转 | P1，M11 | T55–T58 |
 | FR-13d | 任意 Kraus/PTM、可训练通道及任意 QubitUnitary | P2 | 独立设计与验收 |
 | FR-14a | 小规模计算基概率及其一阶梯度、固定系数 Pauli 和方差 | P1，v0.0.2 必测 | T40–T44 |
 | FR-14b | Cached Reverse checkpoint/recompute | P1，M10 条件实施 | T50–T54 |
@@ -236,13 +236,17 @@ PauliRotation 分支最多产生两项；Clifford 为带符号的置换，一项
 | 固定概率 DepolarizingChannel、AmplitudeDamping（M7） | — | 其他固定通道见 §13.2 |
 | 固定概率 BitFlip、PhaseFlip（M9a） | — | 白名单以外的通道显式拒绝 |
 | 固定概率 PhaseDamping（M9b） | — | 白名单以外的通道显式拒绝 |
+| 固定概率 CorrelatedXXFlip（M11） | — | 通用双线 Kraus/PTM 显式拒绝 |
 
-固定概率通道采用对应 Kraus 算子的 Heisenberg 对偶映射，只修改目标 wire
+固定概率通道采用对应 Kraus 算子的 Heisenberg 对偶映射，只作用于目标 wire
 的局部 Pauli 因子。所有支持的通道均保持 I。退极化对 X/Y/Z 乘以 `1 - 4p/3`。
 振幅阻尼对 X/Y 乘以 `sqrt(1 - p)`，将 Z 映射为 `(1 - p)Z + pI`。
 BitFlip 保持 X，将 Y/Z 乘以 `1 - 2p`。PhaseFlip 保持 Z，将 X/Y 乘以
 `1 - 2p`。PhaseDamping 保持 Z，将 X/Y 乘以 `sqrt(1 - p)`。
 详见 [M9 噪声 ADR](adr/2026-12-11_m9-single-wire-noise.md)。
+双线 CorrelatedXXFlip 保持 Pauli 词，恰有一条 wire 的因子为 Y/Z 时
+系数乘以 `1 - 2p`。每个词至多产生一个非零候选。
+见 [M11 ADR](adr/2026-12-12_m11-correlated-xx-noise.md)。
 概率必须为 [0, 1] 内的有限实标量，通道概率不广播；每个通道占一个 Apply → Merge →
 Truncate 步骤，含概率为零的通道。零系数分支不计入候选，恒等分支保留
 其他 wire 的因子。Hash 和 Sorted 均在候选分配前执行 `max_terms` 检查。
@@ -617,7 +621,7 @@ S3 升级为 S1 时须用 ADR 明确最低 OS、ABI、支持的 Python 版本及
 | T43 | 概率 Jacobian、JVP、VJP 与独立 oracle 对照；混合测量、联合执行及空槽位 |
 | T44 | 小规模 Pauli 和方差与 default.qubit/default.mixed 对照；恒等偏置、混合结果、有限项数及资源边界 |
 
-以下为后续里程碑验收，M10 实现项和 M11 预留项按 §13 的立项条件启用。
+M9 至 M11 的噪声与 checkpoint 验收如下。
 
 | ID | 测试 / 验收条件 |
 |---|---|
@@ -676,7 +680,7 @@ RSS 和原生 PMR 峰值。共享 CI runner 做性能冒烟，性能结论使用
 | M8 | 小规模计算基概率及其一阶梯度、解析 Pauli 和方差 | T40–T44；保持精确传播、wire 顺序和资源计量契约 | 待估计 |
 | M9 | 固定概率单线噪声扩展 | T45–T49，保留 T01–T44；拆成 M9a、M9b | 待估计 |
 | M10 | Cached Reverse profiling；有依据时实现 checkpoint/recompute | 先定位瓶颈，满足实施条件后执行 T50–T54 | 取决于 profiling |
-| M11 | 有应用需求时新增固定双线稀疏 PTM | 立项后执行 T55–T58，既有能力全回归 | 取决于需求 |
+| M11 | 纠缠层后的固定双线相关 XX 翻转 | T55–T58，既有能力全回归 | Bell 奇偶校验与独立 Kraus oracle |
 
 估计约 3–5 个月量级，取决于并行内核与原生梯度验证；不是承诺排期。M1/M2 可以先将 C++ 作为独立库开发；M3 接口冻结后，M4a/M4b 可在相同传播原语上独立推进。
 
@@ -750,12 +754,14 @@ PMR 峰值降低至少 25%，稳态中位耗时至多为 full trace 的 2.5 倍�
 
 ### 13.4 M11 固定双线稀疏 PTM
 
-当实际电路需要单线噪声表达不了的双线相关噪声时，记录应用、测量和独立
-oracle 后立项。先选一个固定 CPTP 模型，如相关 XX flip，其中与 XX
-反对易的 Pauli 系数乘以 1−2p。ADR 明确操作名称、局部 Pauli 顺序、
-两个 wire 的映射和候选上限。内部使用有界稀疏映射，沿用旋转梯度、
-门级截断、资源限制及 Rewind 拒绝规则。依赖 M9，若 M10 已交付则补
-checkpoint replay 回归。T55–T58 完成后再开放公共接口。
+M11 以纠缠层后的相关故障为目标，测量 Bell 电路中的单线 Z 边缘、
+ZZ 奇偶、XX 相干项和联合概率。公开操作为
+`pennylane_pauliprop.CorrelatedXXFlip(p, wires=[first, second])`。
+固定通道作用在两条不同的 wire，Kraus 左因子对应第一条 wire。
+按局部顺序 II、IX、IY、IZ、XI 至 ZZ 表示对角 PTM，第二条 wire
+变化最快。非零映射沿用旋转梯度、门级截断、资源限制及 checkpoint
+重放。通道参数为固定概率，Approximate Rewind 拒绝该通道。
+用例及 T55–T58 验收方案见 [M11 ADR](adr/2026-12-12_m11-correlated-xx-noise.md)。
 
 ### 13.5 v0.0.4 与 PyPI Trusted Publishing
 
