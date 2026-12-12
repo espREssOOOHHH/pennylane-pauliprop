@@ -12,6 +12,7 @@ from pennylane.math import Interface
 from pennylane.transforms.core import CompilePipeline
 
 from . import _core
+from ._channels import CorrelatedXXFlip, noise_probability
 from ._variance import VariancePlan
 
 _CLIFFORD = {
@@ -34,6 +35,7 @@ _NOISE_CHANNELS = {
     "BitFlip",
     "PhaseFlip",
     "PhaseDamping",
+    "CorrelatedXXFlip",
 }
 _NOOPS = {"Identity", "GlobalPhase"}
 _DECOMPOSE = {
@@ -264,6 +266,11 @@ class PauliPropagationDevice(Device):
                     raise ValueError(f"Unsupported operation: {operation.name}")
                 if differentiated and self.gradient_semantics == "approximate_rewind":
                     raise ValueError("Approximate Rewind does not support noise channels")
+                if base.name == "CorrelatedXXFlip":
+                    if type(base) is not CorrelatedXXFlip:
+                        raise ValueError(f"Unsupported operation: {operation.name}")
+                    if qml.math.ndim(base.parameters[0]) != 0:
+                        raise ValueError("Noise probability must be a real scalar")
         for measurement in tape.measurements:
             if isinstance(measurement, qml.measurements.ProbabilityMP):
                 self._validate_probability(measurement, tape, differentiated)
@@ -360,11 +367,18 @@ class PauliPropagationDevice(Device):
             tape.copy(operations=operations, trainable_params=trainable),
         ), lambda results: results[0]
 
+    @qml.transform
+    def _validate_original_tape(tape, device):
+        device._validate_tape(tape)
+        return (tape,), lambda results: results[0]
+
     def preprocess_transforms(self, execution_config=None):
         """Lower native rotation parameters before PennyLane captures the classical Jacobian."""
         program = CompilePipeline()
         if execution_config is not None and execution_config.gradient_method == "device":
             program.add_transform(type(self)._lower_native, device=self)
+        else:
+            program.add_transform(type(self)._validate_original_tape, device=self)
         program.add_transform(qml.transforms.broadcast_expand)
         return program
 
@@ -447,12 +461,7 @@ class PauliPropagationDevice(Device):
                     if not math.isfinite(parameter):
                         raise ValueError("Rotation angle must be finite")
                 elif name in _NOISE_CHANNELS:
-                    value = np.asarray(part.parameters[0])
-                    if value.ndim != 0 or value.dtype.kind not in "iuf":
-                        raise ValueError("Noise probability must be a real scalar")
-                    parameter = float(value)
-                    if not 0.0 <= parameter <= 1.0:
-                        raise ValueError("Noise probability must be finite and in [0, 1]")
+                    parameter = noise_probability(part.parameters[0])
                 # The lowered phase retains its trainable slot, but the native no-op
                 # only needs that slot and the established zero payload.
                 if name == "GlobalPhase" and not math.isfinite(float(part.parameters[0])):

@@ -84,6 +84,12 @@ PennyLane 的 QNode 和 `qml.execute` 在求导前检查每条原始 tape 的可
 v0.0.4 新增 `qml.BitFlip(p, wires=wire)`、`qml.PhaseFlip(p, wires=wire)`
 和 `qml.PhaseDamping(p, wires=wire)`，沿用固定概率和旋转参数求导规则。
 
+M11 开发分支提供 `pennylane_pauliprop.CorrelatedXXFlip`。
+在 QNode 中调用 `CorrelatedXXFlip(0.25, wires=[0, 1])`，以固定概率
+0.25 同时对两条 wire 施加 X。该通道保留 ZZ 奇偶校验，可改变单线 Z
+期望值，支持原生旋转参数梯度和 checkpoint 重放。
+见 [M11 ADR](docs/adr/2026-12-12_m11-correlated-xx-noise.md)。
+
 M8 开发分支支持无损 `qml.probs(wires=[...])`，每项结果最多测量 8 个 wire。
 概率索引的最高位对应请求中的第一个 wire。原生一阶 Jacobian、JVP 和 VJP
 使用 `diff_method="device"`，也可用 PennyLane 的 parameter-shift 或有限差分。
