@@ -266,6 +266,17 @@ TEST_CASE("Ordered VJP windows release retained gradient rows on worker budget f
     CHECK((workspace.peak_bytes() == window_budget));
 }
 
+namespace {
+
+void check_exact_checkpoint_segment(const GradientResult& replay, const GradientResult& full) {
+    CHECK((replay.expectation == 0.0));
+    CHECK((replay.gradient == std::vector<Scalar>{1.0, 1.0, 0.0, 1.0}));
+    CHECK((replay.gradient == full.gradient));
+    CHECK((replay.recomputed_steps == 3));
+}
+
+} // namespace
+
 TEST_CASE("Checkpoint replay preserves exact gradients across segments", "[T50]") {
     PropagationWord generator{65};
     generator.set(64, Pauli::Y);
@@ -290,14 +301,11 @@ TEST_CASE("Checkpoint replay preserves exact gradients across segments", "[T50]"
         const auto replay = differentiate(circuit, observable, slots, {},
                                           {GradientSemantics::Exact, 1000, interval});
         CAPTURE(interval);
-        CHECK(replay.expectation == 0.0);
-        CHECK(replay.gradient == std::vector<Scalar>{1.0, 1.0, 0.0, 1.0});
-        CHECK(replay.gradient == full.gradient);
-        CHECK(replay.recomputed_steps == 3);
+        check_exact_checkpoint_segment(replay, full);
     }
     const Circuit empty{65, BasisState::zero(65), {}};
-    CHECK(differentiate(empty, observable, {}, {}, {GradientSemantics::Exact, 1000, 1})
-              .recomputed_steps == 0);
+    CHECK((differentiate(empty, observable, {}, {}, {GradientSemantics::Exact, 1000, 1})
+               .recomputed_steps == 0));
 }
 
 TEST_CASE("Local checkpoint replay matches the threshold and nonunitary map", "[T51]") {
@@ -320,15 +328,15 @@ TEST_CASE("Local checkpoint replay matches the threshold and nonunitary map", "[
         differentiate(circuit, observable, slots, options, {GradientSemantics::LocalTruncated});
     const auto replay = differentiate(circuit, observable, slots, options,
                                       {GradientSemantics::LocalTruncated, 1000, 1});
-    CHECK(replay.expectation == Catch::Approx(0.25 + (0.75 * std::cos(angle))));
-    CHECK(replay.gradient[0] == Catch::Approx(-0.75 * std::sin(angle)));
-    CHECK(replay.expectation == full.expectation);
-    CHECK(replay.gradient == full.gradient);
+    CHECK((replay.expectation == Catch::Approx(0.25 + (0.75 * std::cos(angle)))));
+    CHECK((replay.gradient[0] == Catch::Approx(-0.75 * std::sin(angle))));
+    CHECK((replay.expectation == full.expectation));
+    CHECK((replay.gradient == full.gradient));
     CHECK(replay.near_truncation_boundary);
-    CHECK(replay.near_truncation_boundary == full.near_truncation_boundary);
-    CHECK(replay.stats.generated_terms == full.stats.generated_terms);
-    CHECK(replay.stats.discarded_terms == full.stats.discarded_terms);
-    CHECK(replay.recomputed_steps == 2);
+    CHECK((replay.near_truncation_boundary == full.near_truncation_boundary));
+    CHECK((replay.stats.generated_terms == full.stats.generated_terms));
+    CHECK((replay.stats.discarded_terms == full.stats.discarded_terms));
+    CHECK((replay.recomputed_steps == 2));
 }
 
 TEST_CASE("Checkpoint budgets cover retained boundaries and segment trace", "[T52]") {
@@ -339,25 +347,25 @@ TEST_CASE("Checkpoint budgets cover retained boundaries and segment trace", "[T5
     const std::array<std::size_t, 1> slots{0};
     const auto full = differentiate(circuit, observable, slots);
     GradientOptions checkpoint{GradientSemantics::Exact, 1000, 8};
-    CHECK(full.gradient == differentiate(circuit, observable, slots, {}, checkpoint).gradient);
+    CHECK((full.gradient == differentiate(circuit, observable, slots, {}, checkpoint).gradient));
     CHECK_THROWS_AS(
         differentiate(circuit, observable, slots, {}, {GradientSemantics::Exact, 1000, 0}),
         std::invalid_argument);
     checkpoint.max_gradient_terms = 64;
-    CHECK(full.gradient == differentiate(circuit, observable, slots, {}, checkpoint).gradient);
+    CHECK((full.gradient == differentiate(circuit, observable, slots, {}, checkpoint).gradient));
     CHECK_THROWS_AS(differentiate(circuit, observable, slots, {}, {GradientSemantics::Exact, 64}),
                     ResourceLimitError);
     checkpoint.max_gradient_terms = 32;
     CHECK_THROWS_AS(differentiate(circuit, observable, slots, {}, checkpoint), ResourceLimitError);
     checkpoint.max_gradient_terms = 64;
-    CHECK(full.gradient == differentiate(circuit, observable, slots, {}, checkpoint).gradient);
+    CHECK((full.gradient == differentiate(circuit, observable, slots, {}, checkpoint).gradient));
 }
 
 namespace {
 
 void check_checkpoint_row(std::size_t index, const gradient_detail::WorkingGradient& result) {
-    CHECK(result.recomputed_steps == 11);
-    CHECK(result.gradient[0] == Catch::Approx(-static_cast<Scalar>(index + 1) * std::sin(1.1)));
+    CHECK((result.recomputed_steps == 11));
+    CHECK((result.gradient[0] == Catch::Approx(-static_cast<Scalar>(index + 1) * std::sin(1.1))));
 }
 
 void run_checkpoint_windows(WorkspaceResource& workspace) {
@@ -380,7 +388,7 @@ void run_checkpoint_windows(WorkspaceResource& workspace) {
     };
     CHECK_THROWS_AS(worker_detail::compute_ordered_windows(8, 4, &workspace, compute, consume),
                     ResourceLimitError);
-    CHECK(order == std::vector<std::size_t>{0, 1});
+    CHECK((order == std::vector<std::size_t>{0, 1}));
     fail = false;
     std::vector<std::vector<std::size_t>> orders;
     for (const std::size_t threads : {1, 2, 4, 8}) {
@@ -389,7 +397,7 @@ void run_checkpoint_windows(WorkspaceResource& workspace) {
         orders.push_back(order);
     }
     const std::vector<std::size_t> expected{0, 1, 2, 3, 4, 5, 6, 7};
-    CHECK(orders == std::vector(4, expected));
+    CHECK((orders == std::vector(4, expected)));
 }
 
 } // namespace
@@ -399,7 +407,7 @@ TEST_CASE("Checkpoint windows release scratch and preserve measurement order", "
     run_checkpoint_windows(workspace);
     std::pmr::vector<std::byte> retry{&workspace};
     retry.resize(window_budget);
-    CHECK(workspace.peak_bytes() == window_budget);
+    CHECK((workspace.peak_bytes() == window_budget));
 }
 
 static_assert(!std::is_copy_constructible_v<gradient_detail::TraceStep<PauliWord<1>>>);
@@ -455,7 +463,7 @@ TEST_CASE("Checkpoint replay PMR failure releases the entire workspace", "[T52]"
     exercise_checkpoint_sweeps(circuit, limited, true);
     std::pmr::vector<std::byte> retry{&limited};
     retry.resize(peak);
-    CHECK(limited.peak_bytes() == peak);
+    CHECK((limited.peak_bytes() == peak));
 }
 
 TEST_CASE("Checkpoint replay retains the damping shift exactly at the cutoff", "[T51]") {
@@ -497,11 +505,11 @@ void check_checkpoint_interval(const BasicCircuit<ReplayWord>& circuit, std::siz
     };
     {
         const auto result = run(measure);
-        CHECK(result.recomputed_steps == 12);
-        CHECK(result.gradient[0] == Catch::Approx(-std::sin(2.4)));
+        CHECK((result.recomputed_steps == 12));
+        CHECK((result.gradient[0] == Catch::Approx(-std::sin(2.4))));
     }
     WorkspaceResource exact{measure.peak_bytes()};
-    CHECK(run(exact).recomputed_steps == 12);
+    CHECK((run(exact).recomputed_steps == 12));
     WorkspaceResource below{measure.peak_bytes() - 1};
     CHECK_THROWS_AS(run(below), ResourceLimitError);
 }
@@ -533,6 +541,6 @@ TEST_CASE("Correlated XX checkpoint can exhaust the term budget during replay", 
         circuit, observable, slots, {}, {}, &ample);
     const auto retry = gradient_detail::differentiate_in_workspace<ReplayWord>(
         circuit, observable, slots, {}, {GradientSemantics::Exact, 1000, 99}, &workspace);
-    CHECK(retry.expectation == full.expectation);
-    CHECK(retry.gradient == full.gradient);
+    CHECK((retry.expectation == full.expectation));
+    CHECK((retry.gradient == full.gradient));
 }
