@@ -928,7 +928,7 @@ auto propagation_statistics(const PropagationStats& stats) {
                     stats.generated_terms, stats.merged_terms, stats.discarded_terms);
 }
 
-void require_same_sequence(const Observable& actual, const Observable& expected) {
+template <typename Terms> void require_same_sequence(const Terms& actual, const Terms& expected) {
     REQUIRE((actual.size() == expected.size()));
     for (std::size_t index = 0; index < expected.size(); ++index) {
         REQUIRE((actual[index].word == expected[index].word));
@@ -1299,14 +1299,9 @@ TEST_CASE("Correlated XX preserves zero primals with a nonzero map", "[T55]") {
         return result;
     };
     CHECK(emitted(channel, single).empty());
-    const auto parity_zero = emitted(channel, parity);
-    REQUIRE((parity_zero.size() == 1));
-    CHECK((parity_zero.front().word == parity));
-    CHECK((parity_zero.front().coeff == 0.0));
-    const auto single_zero = emitted(CorrelatedXXFlip{{64, 63}, 0.25}, single);
-    REQUIRE((single_zero.size() == 1));
-    CHECK((single_zero.front().word == single));
-    CHECK((single_zero.front().coeff == 0.0));
+    require_same_sequence(emitted(channel, parity), std::vector{Term{parity, 0.0}});
+    require_same_sequence(emitted(CorrelatedXXFlip{{64, 63}, 0.25}, single),
+                          std::vector{Term{single, 0.0}});
 }
 
 TEST_CASE("Correlated XX counts only nonzero candidates", "[T55][T57]") {
