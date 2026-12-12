@@ -1,4 +1,4 @@
-# 安装 PennyLane PauliProp v0.0.4
+# 安装 PennyLane PauliProp v0.0.5
 
 简体中文 · [English](#english)
 
@@ -10,12 +10,12 @@ Linux 和 WSL2 x86_64（glibc 2.28+）及 macOS 15+ arm64。
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.4
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.5
 ```
 
-pip 会从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) 选择匹配的 wheel 并安装运行依赖。
+pip 会从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.5/) 选择匹配的 wheel 并安装运行依赖。
 如果使用 uv，激活虚拟环境后可运行
-`uv pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.4`。
+`uv pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.5`。
 安装完成后运行[验证示例](#3-验证安装)。
 
 ## 2. 从 GitHub Release 安装 wheel
@@ -26,7 +26,7 @@ pip 会从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) �
 python3 -c 'import platform, sys; print(sys.implementation.name, platform.python_version(), platform.system(), platform.machine())'
 ```
 
-在 [GitHub Release v0.0.4](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4)
+在 [GitHub Release v0.0.5](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.5)
 的 **Assets** 中按以下规则选一个 `.whl`：
 
 | 你的环境 | 文件名的末尾标签 |
@@ -44,7 +44,7 @@ Mac 可尝试下方的源码安装，正式 wheel 矩阵以表格为准。
 arm64 的 Python 3.13 举例，请按需替换文件名和 Python 命令：
 
 ```sh
-wheel=pennylane_pauliprop-0.0.4-cp313-cp313-macosx_15_0_arm64.whl
+wheel=pennylane_pauliprop-0.0.5-cp313-cp313-macosx_15_0_arm64.whl
 python3.13 -m venv .venv
 source .venv/bin/activate
 
@@ -78,13 +78,13 @@ PY
 ## 4. 从源码安装
 
 准备支持 C++20 的编译器和 CMake 3.25+，下载同一 Release 中的
-`pennylane_pauliprop-0.0.4.tar.gz`。在虚拟环境内运行：
+`pennylane_pauliprop-0.0.5.tar.gz`。在虚拟环境内运行：
 
 ```sh
-python -m pip install ./pennylane_pauliprop-0.0.4.tar.gz
+python -m pip install ./pennylane_pauliprop-0.0.5.tar.gz
 ```
 
-也可以获取仓库的 `v0.0.4` 标签，在源码目录运行 `python -m pip install .`。
+也可以获取仓库的 `v0.0.5` 标签，在源码目录运行 `python -m pip install .`。
 pip 的隔离构建环境会安装 Python 构建依赖。原生 Windows 使用可用 C++20
 编译器的开发终端，例如 Visual Studio Developer PowerShell，并通过
 `py -3.13 -m venv .venv` 与 `.\.venv\Scripts\Activate.ps1` 创建并激活环境。
@@ -100,18 +100,18 @@ WSL2 x86_64 (glibc 2.28+) and macOS 15+ arm64.
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.4
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.5
 ```
 
 pip selects a matching wheel and installs its runtime dependencies from
-[PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/). To use uv, run
-`uv pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.4`
+[PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.5/). To use uv, run
+`uv pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.5`
 in the activated environment. Run the [example QNode](#3-验证安装) and check that
 it prints `1.0`.
 
 ### Install a wheel from GitHub Release
 
-Open [GitHub Release v0.0.4](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4)
+Open [GitHub Release v0.0.5](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.5)
 and download the matching wheel and `SHA256SUMS` from **Assets**.
 
 | Environment | Wheel platform tag |
@@ -129,7 +129,7 @@ substituting your wheel filename and interpreter. On Linux or WSL2, replace
 
 For a source installation, prepare a C++20 compiler and CMake 3.25+. Create
 and activate a virtual environment, then run
-`python -m pip install ./pennylane_pauliprop-0.0.4.tar.gz` with the Release
-source archive. Alternatively, check out tag `v0.0.4` and run
+`python -m pip install ./pennylane_pauliprop-0.0.5.tar.gz` with the Release
+source archive. Alternatively, check out tag `v0.0.5` and run
 `python -m pip install .` from the checkout. See the [English README](../README.md#python-usage)
 for device usage.

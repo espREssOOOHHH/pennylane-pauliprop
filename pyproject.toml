@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pennylane-pauliprop"
-version = "0.0.4"
+version = "0.0.5"
 description = "A differentiable C++ Pauli propagation simulator for PennyLane"
 readme = "README.md"
 license = "Apache-2.0 AND BSD-3-Clause AND MIT"

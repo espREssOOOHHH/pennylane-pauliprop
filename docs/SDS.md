@@ -7,7 +7,7 @@
 | 文档编号 | PP-SDS-001 |
 | 版本 | 0.2.0-draft |
 | 日期 | 2026-12-09 |
-| 本轮软件发布目标 | v0.0.4（M0–M9） |
+| 本轮软件发布目标 | v0.0.5（M0–M11） |
 | 项目暂定名 | `pennylane-pauliprop` |
 | C++ 核心库 | `libpauliprop` |
 | Device 名称 | `pauliprop.cpu` |
@@ -15,7 +15,7 @@
 | PennyLane 兼容基线 | 0.45.1 |
 | 最低 C++ 标准 | C++20 |
 
-> 本文为工程设计契约，不是已实现的软件说明。MUST/必须表示验收要求，SHOULD/应表示推荐设计，MAY/可表示可选扩展。P0/P1/P2 表示工程优先级，v0.0.2 的验收范围见 §13.1，v0.0.4 的首发流程见 §13.5。接口草图用于描述语义；实际实现与验证状态见 [develop 分支的 CONTEXT.md](https://github.com/espREssOOOHHH/pennylane-pauliprop/blob/develop/CONTEXT.md)。重要设计修订记录在 [adr/](adr/)。本文件是唯一维护中的 SDS。
+> 本文为工程设计契约，不是已实现的软件说明。MUST/必须表示验收要求，SHOULD/应表示推荐设计，MAY/可表示可选扩展。P0/P1/P2 表示工程优先级，v0.0.2 的验收范围见 §13.1，索引发布流程见 §13.5。接口草图用于描述语义；实际实现与验证状态见 [develop 分支的 CONTEXT.md](https://github.com/espREssOOOHHH/pennylane-pauliprop/blob/develop/CONTEXT.md)。重要设计修订记录在 [adr/](adr/)。本文件是唯一维护中的 SDS。
 
 ## 1. 目标、范围与成功标准
 
@@ -491,7 +491,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pennylane-pauliprop"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = ["pennylane>=0.45.1,<0.46"]
 
 [project.entry-points."pennylane.plugins"]
@@ -763,9 +763,9 @@ ZZ 奇偶、XX 相干项和联合概率。公开操作为
 重放。通道参数为固定概率，Approximate Rewind 拒绝该通道。
 用例及 T55–T58 验收方案见 [M11 ADR](adr/2026-12-12_m11-correlated-xx-noise.md)。
 
-### 13.5 v0.0.4 与 PyPI Trusted Publishing
+### 13.5 PyPI Trusted Publishing
 
-PyPI 发布使用 GitHub Actions OIDC Trusted Publishing，不保存长期 PyPI API Token。项目的首次索引发布目标为 v0.0.4，覆盖 M0–M9 和 T01–T49：tag 必须是 `v<pyproject.toml version>`，并指向已合入 `main` 且包含本工作流的提交。保留历史标签 v0.0.2 和 v0.0.3。v0.0.3 因候选产物回读失败而跳过索引上传。
+PyPI 发布使用 GitHub Actions OIDC Trusted Publishing，不保存长期 PyPI API Token。v0.0.4 首次发布至两个索引，覆盖 M0–M9 与 T01–T49。v0.0.5 的发布范围为 M0–M11 与 T01–T58。tag 必须是 `v<pyproject.toml version>`，并指向已合入 `main` 且包含本工作流的提交。保留历史标签 v0.0.2 和 v0.0.3。v0.0.3 因候选产物回读失败而跳过索引上传。
 
 tag 工作流从同一 sdist 构建并验证正式 wheel，每次构建归档一个带尝试编号的 `pauliprop-release-candidate-<attempt>`。
 独立验证 job 按上传返回的产物 ID 回读并核对清单摘要及文件。TestPyPI、PyPI 和 GitHub Release 均从此候选产物发布；上传前复核 `SHA256SUMS`，PyPI 目录只包含 wheel 与 sdist。顺序为质量门禁和候选验证、TestPyPI、人工检查及正式 PyPI Environment 审批、正式 PyPI、GitHub Release。两个发布环境只允许 `v*` tag；PyPI Environment 要求 reviewer。

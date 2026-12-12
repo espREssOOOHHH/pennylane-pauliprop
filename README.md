@@ -20,20 +20,20 @@ flowchart LR
 
 ## 安装
 
-使用标准 CPython 3.12–3.14 从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) 安装。
+使用标准 CPython 3.12–3.14 从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.5/) 安装。
 官方 wheel 支持 Linux 和 WSL2 x86_64（glibc 2.28+）及 macOS 15+ arm64。
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.4
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.5
 ```
 
-也可以从 [v0.0.4 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4) 下载匹配的 wheel，
+也可以从 [v0.0.5 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.5) 下载匹配的 wheel，
 在同一虚拟环境中安装。以下以 macOS 15+、Apple Silicon 和 CPython 3.13 为例。
 
 ```sh
-python -m pip install ./pennylane_pauliprop-0.0.4-cp313-cp313-macosx_15_0_arm64.whl
+python -m pip install ./pennylane_pauliprop-0.0.5-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
 设备运行无需 Julia。[安装教程](docs/2026-12-09_installation.md)包含选包、校验、源码构建及首次运行步骤。
@@ -90,7 +90,7 @@ v0.0.2 支持无损 `qml.probs(wires=[...])`，每项结果最多测量 8 个 wi
 对最多含 16 项固定实系数 Pauli 和的无损 `qml.var(observable)`，
 请用 `diff_method=None`。
 
-M11 开发分支提供 `pennylane_pauliprop.CorrelatedXXFlip`。
+v0.0.5 提供 `pennylane_pauliprop.CorrelatedXXFlip`。
 在 QNode 中调用 `CorrelatedXXFlip(0.25, wires=[0, 1])`，以固定概率
 0.25 同时对两条 wire 施加 X。该通道保留 ZZ 奇偶校验，可改变单线 Z
 期望值，支持原生旋转参数梯度和 checkpoint 重放。
@@ -98,7 +98,7 @@ M11 开发分支提供 `pennylane_pauliprop.CorrelatedXXFlip`。
 
 可运行 [VQE 示例](examples/vqe.py) 查看如何使用 parameter-shift 优化电路。
 
-M10 开发分支中的 Exact 和 LocalTruncated Cached Reverse 梯度可设置
+v0.0.5 的 Exact 和 LocalTruncated Cached Reverse 梯度可设置
 `checkpoint_interval=16`，保存段边界并在反向逐段重放。默认保存完整 trace。
 例如，使用 `qml.device("pauliprop.cpu", wires=32, checkpoint_interval=16)`
 并在 QNode 中指定 `diff_method="device"`。Tracker 的 `recomputed_steps`
@@ -134,21 +134,21 @@ flowchart LR
 
 ## Installation
 
-Install from [PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) using standard CPython 3.12–3.14.
+Install from [PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.5/) using standard CPython 3.12–3.14.
 Official wheels support Linux and WSL2 x86_64 (glibc 2.28+) and macOS 15+ arm64.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.4
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.5
 ```
 
-You can also download the matching wheel from the [v0.0.4 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4)
+You can also download the matching wheel from the [v0.0.5 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.5)
 and install it in the same virtual environment. For example, on macOS 15+
 with Apple Silicon and CPython 3.13:
 
 ```sh
-python -m pip install ./pennylane_pauliprop-0.0.4-cp313-cp313-macosx_15_0_arm64.whl
+python -m pip install ./pennylane_pauliprop-0.0.5-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
 Julia is unnecessary at runtime. The [installation guide](docs/2026-12-09_installation.md#english)
@@ -208,7 +208,7 @@ Jacobian, JVP and VJP, or use PennyLane parameter-shift or finite differences.
 For lossless `qml.var(observable)` with up to 16 fixed real Pauli terms, use
 `diff_method=None`.
 
-The M11 development branch adds `CorrelatedXXFlip` from
+Version 0.0.5 adds `CorrelatedXXFlip` from
 `pennylane_pauliprop`. Call `CorrelatedXXFlip(0.25, wires=[0, 1])` inside a
 QNode to apply XX jointly with fixed probability 0.25. It preserves ZZ parity
 and can change the Z expectation on each wire. Native rotation gradients and
@@ -216,7 +216,7 @@ checkpoint replay support this channel. See the [M11 ADR](docs/adr/2026-12-12_m1
 
 See the [VQE example](examples/vqe.py) for a parameter-shift optimization.
 
-The M10 development branch supports `checkpoint_interval=16` for Exact and
+Version 0.0.5 supports `checkpoint_interval=16` for Exact and
 LocalTruncated Cached Reverse gradients. It saves segment boundaries and
 replays each segment during the reverse sweep. The default uses the full trace.
 For example, use `qml.device("pauliprop.cpu", wires=32, checkpoint_interval=16)`
