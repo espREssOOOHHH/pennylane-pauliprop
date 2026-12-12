@@ -280,7 +280,8 @@ using NativePropagationOptions = std::tuple<pauliprop::Scalar, std::optional<std
                                             std::optional<std::size_t>, std::optional<std::size_t>>;
 using NativeGradientResult =
     std::tuple<std::vector<pauliprop::Scalar>, std::vector<std::vector<pauliprop::Scalar>>,
-               std::vector<NativeStats>, std::vector<bool>, std::vector<NativeStats>, std::size_t>;
+               std::vector<NativeStats>, std::vector<bool>, std::vector<NativeStats>, std::size_t,
+               std::size_t>;
 
 void validate_product(const std::optional<std::vector<pauliprop::Scalar>>& product,
                       std::size_t expected_size, const char* shape_error) {
@@ -308,7 +309,7 @@ execute_gradient(const pauliprop::BasicCircuit<Word>& circuit,
     gradient_detail::validate_gradient(circuit, options, gradient_options, direction.has_value());
     gradient_detail::validate_slots(circuit, slots);
     NativeGradientResult output;
-    auto& [values, derivatives, statistics, boundary, rewind_stats, peak] = output;
+    auto& [values, derivatives, statistics, boundary, rewind_stats, peak, recomputed] = output;
     if (cotangents) {
         derivatives.emplace_back(slots.size(), 0.0);
     }
@@ -326,6 +327,7 @@ execute_gradient(const pauliprop::BasicCircuit<Word>& circuit,
             values.push_back(result.expectation);
             statistics.push_back(pack_stats(result.stats));
             boundary.push_back(result.near_truncation_boundary);
+            recomputed = propagation_detail::checked_count_add(recomputed, result.recomputed_steps);
             if (result.rewind_stats) {
                 rewind_stats.push_back(pack_stats(*result.rewind_stats));
             }
@@ -349,7 +351,8 @@ NativeGradientResult differentiate_native(
     std::string_view semantics, std::size_t max_gradient_terms,
     const std::optional<std::vector<pauliprop::Scalar>>& direction,
     const std::optional<std::vector<pauliprop::Scalar>>& cotangents, std::size_t threads,
-    std::optional<std::size_t> max_workspace_bytes, bool track_workspace) {
+    std::optional<std::size_t> max_workspace_bytes, bool track_workspace,
+    std::optional<std::size_t> checkpoint_interval) {
     using namespace pauliprop;
     if (threads == 0) {
         throw std::invalid_argument("threads must be a positive integer");
@@ -363,7 +366,11 @@ NativeGradientResult differentiate_native(
 
     const auto& [threshold, weight, terms, contributions] = propagation_options;
     const PropagationOptions options{threshold, weight, terms, contributions, max_workspace_bytes};
-    GradientOptions gradient_options{GradientSemantics::Exact, max_gradient_terms};
+    GradientOptions gradient_options{
+        GradientSemantics::Exact,
+        max_gradient_terms,
+        checkpoint_interval,
+    };
     if (semantics == "local_truncated") {
         gradient_options.semantics = GradientSemantics::LocalTruncated;
     } else if (semantics == "approximate_rewind") {
@@ -415,7 +422,9 @@ NB_MODULE(_core, module) {
                nb::arg("propagation_options"), nb::arg("semantics"), nb::arg("max_gradient_terms"),
                nb::arg("direction").none(), nb::arg("cotangents").none(), nb::arg("threads") = 1,
                nb::arg("max_workspace_bytes").none() = nb::none(),
-               nb::arg("track_workspace") = false, nb::call_guard<nb::gil_scoped_release>());
+               nb::arg("track_workspace") = false,
+               nb::arg("checkpoint_interval").none() = nb::none(),
+               nb::call_guard<nb::gil_scoped_release>());
 }
 // NOLINTEND(bugprone-signed-bitwise, performance-unnecessary-value-param,
 // readability-identifier-length)

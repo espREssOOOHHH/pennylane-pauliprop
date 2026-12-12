@@ -368,6 +368,16 @@ def circuit(theta):
 
 `gradient_engine` 接受 `"auto"`、`"cached_reverse"`、`"rewind"`，引擎和语义不兼容时构造失败。JVP 固定走 Forward AD。 `max_gradient_terms` 默认 1,000,000，限制 Cached Reverse 保存的 primal/结构词条和当前结构 support、Forward AD 每步归并容器的不同 tangent 键（包括尚未清理的相消零键），以及 Rewind 每步结构 support。传入零 cotangent 时，VJP 仍按同样的每测量预算执行。设备资源由构造参数设置，非空 `ExecutionConfig.device_options` 将被拒绝。它按词条计数。`max_workspace_bytes` 独立限制原生工作分配，两种上限同时生效。 `max_weight`、`max_terms`、`max_input_contributions` 继续转发至传播核心。
 
+Cached Reverse 默认使用 full trace。可设置正整数 `checkpoint_interval`
+按实际传播门数分段，适用于 Exact 和 LocalTruncated 的 Jacobian 与 VJP。
+JVP 使用 Forward AD。Approximate Rewind 与该参数互斥。重放的非 no-op
+门数按 tape 汇总为 Tracker 的 `recomputed_steps`，传播统计取原始 sweep。
+参数默认值为 `None`。parameter-shift 和有限差分执行前向传播。
+`recomputed_steps` 按 native observable 求和，例如双线概率展开为三个
+非恒等 Z moments。单段或间隔为 1 时，峰值 PMR 可能等于或高于 full trace。
+多个独立预算同时超限时，错误消息的优先级不属于公共契约。
+见 §13.3。
+
 设备接受固定 wires 或从 tape 推导动态 wires，统一映射为内部连续索引，并在传播前检查原始 tape 所有 wires；拒绝超过 512 wires。只接受开头单个 BasisState，测量支持 Pauli observable 的解析期望值及 §8.4 的计算基概率和 Pauli 和方差。可训练 observable 系数在梯度展开前拒绝；固定实系数允许。未知操作/测量、有限 shots、不受支持的通道与中途测量显式拒绝。
 
 ### 8.2 Device 方法
