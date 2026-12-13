@@ -60,11 +60,33 @@ class BasisState {
     }
 
     [[nodiscard]] std::uint32_t num_wires() const noexcept { return num_wires_; }
+    // Owned, bounded circuit input. Only real H/RY preparations are supported.
+    void prepare(Wire wire, bool hadamard, Scalar angle) {
+        if (wire >= num_wires_ || !std::isfinite(angle)) {
+            throw std::invalid_argument("Invalid product preparation");
+        }
+        if (local_.empty()) {
+            local_.resize(num_wires_);
+            for (std::size_t i = 0; i < num_wires_; ++i) {
+                local_[i] = {0.0, (((bits_[i / 64] >> (i % 64)) & 1U) != 0U) ? -1.0 : 1.0};
+            }
+        }
+        auto& [axis_x, axis_z] = local_[wire];
+        if (hadamard) {
+            std::swap(axis_x, axis_z);
+            return;
+        }
+        const auto cosine = std::cos(angle);
+        const auto sine = std::sin(angle);
+        local_[wire] = {(cosine * axis_x) + (sine * axis_z), (cosine * axis_z) - (sine * axis_x)};
+    }
+    [[nodiscard]] const auto& local() const noexcept { return local_; }
     [[nodiscard]] const Mask& bits() const noexcept { return bits_; }
 
   private:
     std::uint32_t num_wires_;
     Mask bits_{};
+    std::vector<std::array<Scalar, 2>> local_;
 };
 
 struct CliffordOperation {
@@ -369,7 +391,35 @@ void truncate(Sum& sum, const PropagationOptions& options, PropagationStats& sta
     });
 }
 
+template <typename Word>
+inline Scalar product_overlap(const Word& word, std::span<const std::array<Scalar, 2>> local,
+                              Scalar scale = 1, bool dual = true) {
+    if (local.size() != word.num_wires()) {
+        throw std::invalid_argument("Product width mismatch");
+    }
+    Scalar value = scale;
+    for (std::size_t i = 0; i < Word::limb_count; ++i) {
+        const auto axis_x = word.x_masks()[i];
+        const auto axis_z = word.z_masks()[i];
+        if ((axis_x & axis_z) != 0) {
+            return 0;
+        }
+        for (auto mask = axis_x | axis_z; mask != 0; mask &= mask - 1) {
+            const auto bit = static_cast<std::size_t>(std::countr_zero(mask));
+            const auto factor = local[(i * 64) + bit][(axis_z >> bit) & 1U];
+            const auto next = value * factor;
+            if (dual && next == 0.0 && value != 0.0 && factor != 0.0) {
+                throw std::overflow_error("Product dual underflow");
+            }
+            value = next;
+        }
+    }
+    return value;
+}
 template <typename Word> inline Scalar overlap_word(const Word& word, const BasisState& state) {
+    if (!state.local().empty()) {
+        return product_overlap(word, state.local());
+    }
     unsigned parity = 0;
     for (std::size_t limb = 0; limb < Word::limb_count; ++limb) {
         if (word.x_masks()[limb] != 0) {
@@ -384,7 +434,10 @@ template <typename Word>
 [[nodiscard]] inline Scalar overlap(std::span<const Term<Word>> terms, const BasisState& state) {
     Scalar result = 0.0;
     for (const auto& item : terms) {
-        const auto next = result + (item.coeff * overlap_word(item.word, state));
+        const auto contribution =
+            state.local().empty() ? item.coeff * overlap_word(item.word, state)
+                                  : product_overlap(item.word, state.local(), item.coeff, false);
+        const auto next = result + contribution;
         if (!std::isfinite(next)) {
             throw std::overflow_error("Expectation accumulation overflowed");
         }

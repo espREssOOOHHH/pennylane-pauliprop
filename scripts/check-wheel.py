@@ -106,6 +106,24 @@ def main():
     for value in pauli_flips():
         assert math.isclose(value, 0.5, rel_tol=1e-12)
 
+    shared = qml.device("pauliprop.cpu", wires=2, checkpoint_interval=2)
+    suffix = qml.tape.QuantumScript(
+        [qml.RY(0.4, 0), plugin.CorrelatedXXFlip(0.25, [0, 1])],
+        [qml.expval(qml.Z(0))],
+        trainable_params=[0],
+    )
+    data = [[0.0, 0.0], [0.2, 0.0]]
+    values = shared.shared_forward(suffix, data)
+    for row, theta in enumerate((0.4, 0.6)):
+        assert math.isclose(values[row, 0], 0.5 * math.cos(theta), abs_tol=1e-12)
+    grad = shared.shared_vjp(suffix, data, [[1.0], [-1.0]])
+    assert math.isclose(grad[0], 0.5 * (math.sin(0.6) - math.sin(0.4)), abs_tol=1e-12)
+    folded = qml.device("pauliprop.cpu", wires=1, product_prefix=2)
+    tape = qml.tape.QuantumScript(
+        [qml.H(0), qml.RY(0.2, 0)], [qml.expval(qml.Z(0))], trainable_params=[]
+    )
+    assert math.isclose(folded.execute(tape), -math.sin(0.2), abs_tol=1e-12)
+
     print(f"Verified pennylane-pauliprop {installed.version} on Python {sys.version.split()[0]}")
 
 

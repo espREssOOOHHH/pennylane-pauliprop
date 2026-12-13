@@ -113,6 +113,27 @@ finite differences use forward propagation. Checkpointing requires Cached
 Reverse and rejects Approximate Rewind. An interval of 1 or a single segment
 can increase workspace use. Budget failures raise an exception.
 
+### Experimental shared training (source checkout only)
+
+Shared VJP rejects nonzero cotangent magnitude ratios above 2^40. Intermediate overflow or dual products rounding to zero from nonzero factors raise OverflowError. Ill-conditioned cancellation can still lose precision.
+
+Use one Exact hash suffix and fixed RY inputs in device wire order. Set
+`hadamard=True` on both calls for H before each RY. Forward returns a NumPy
+batch of expectations. VJP sums weighted contributions per trainable tape
+slot. Apply the classical chain rule for tied slots. The example differentiates
+the batch mean. For a single tape, `product_prefix=N` folds the first N
+non-trainable H/RY gates after an optional BasisState into the input state.
+
+```python
+import pennylane as qml
+
+dev = qml.device("pauliprop.cpu", wires=1)
+suffix = qml.tape.QuantumScript([qml.RY(0.3, 0)], [qml.expval(qml.Z(0))], trainable_params=[0])
+angles = [[0.1], [0.2]]
+values = dev.shared_forward(suffix, angles)
+gradient = dev.shared_vjp(suffix, angles, [[0.5], [0.5]])
+```
+
 ## Software stack and references
 
 - C++20 core, CMake and nanobind for the Python extension, and scikit-build-core for packaging.

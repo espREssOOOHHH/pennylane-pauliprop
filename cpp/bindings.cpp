@@ -136,14 +136,29 @@ pauliprop::CorrelatedXXFlip correlated_xx_flip(std::span<const pauliprop::Wire> 
     return {{wires[0], wires[1]}, probability};
 }
 
+void prepare_prefix(pauliprop::BasisState& state, const std::vector<NativeGate>& gates,
+                    std::size_t prefix) {
+    if (prefix > gates.size()) {
+        throw std::invalid_argument("Invalid product prefix length");
+    }
+    for (std::size_t i = 0; i < prefix; ++i) {
+        const auto& [name, wires, angle] = gates[i];
+        if (wires.size() != 1 || (name != "Hadamard" && name != "RY")) {
+            throw std::invalid_argument("Invalid product prefix gate");
+        }
+        state.prepare(wires.front(), name == "Hadamard", angle);
+    }
+}
+
 template <typename Word = pauliprop::PropagationWord>
-pauliprop::BasicCircuit<Word> make_circuit(std::uint32_t num_wires,
-                                           const std::vector<pauliprop::Wire>& one_wires,
-                                           const std::vector<NativeGate>& gates) {
+pauliprop::BasicCircuit<Word>
+make_circuit(std::uint32_t num_wires, const std::vector<pauliprop::Wire>& one_wires,
+             const std::vector<NativeGate>& gates, std::size_t prefix) {
     using namespace pauliprop;
     BasicCircuit<Word> circuit{num_wires, BasisState::from_one_wires(num_wires, one_wires), {}};
-    circuit.gates.reserve(gates.size());
-    for (const auto& [name, wires, parameter] : gates) {
+    prepare_prefix(circuit.initial_state, gates, prefix);
+    circuit.gates.reserve(gates.size() - prefix);
+    for (const auto& [name, wires, parameter] : std::span{gates}.subspan(prefix)) {
         if (!std::isfinite(parameter)) {
             throw std::invalid_argument("Native operation parameter must be finite");
         }
@@ -266,7 +281,11 @@ auto execute_native(std::uint32_t num_wires, const std::vector<pauliprop::Wire>&
                     pauliprop::Scalar min_abs_coeff, std::optional<std::uint32_t> max_weight,
                     std::optional<std::size_t> max_terms,
                     std::optional<std::size_t> max_input_contributions, std::string_view storage,
-                    std::size_t threads, std::optional<std::size_t> max_workspace_bytes) {
+                    std::size_t threads, std::optional<std::size_t> max_workspace_bytes,
+                    std::size_t prefix) {
+    if (prefix != 0U && (min_abs_coeff != 0 || max_weight)) {
+        throw std::invalid_argument("Product prefix requires exact propagation");
+    }
     const pauliprop::PropagationOptions options{
         min_abs_coeff, max_weight, max_terms, max_input_contributions, max_workspace_bytes,
     };
@@ -274,7 +293,7 @@ auto execute_native(std::uint32_t num_wires, const std::vector<pauliprop::Wire>&
     auto* memory =
         max_workspace_bytes || RecordStatistics ? &workspace : std::pmr::get_default_resource();
     auto output = dispatch_width(num_wires, [&]<typename Word> {
-        const auto circuit = make_circuit<Word>(num_wires, one_wires, gates);
+        const auto circuit = make_circuit<Word>(num_wires, one_wires, gates, prefix);
         return execute_forward(circuit, observables, options, storage, threads, RecordStatistics,
                                memory);
     });
@@ -362,7 +381,7 @@ NativeGradientResult differentiate_native(
     const std::optional<std::vector<pauliprop::Scalar>>& direction,
     const std::optional<std::vector<pauliprop::Scalar>>& cotangents, std::size_t threads,
     std::optional<std::size_t> max_workspace_bytes, bool track_workspace,
-    std::optional<std::size_t> checkpoint_interval) {
+    std::optional<std::size_t> checkpoint_interval, std::size_t prefix) {
     using namespace pauliprop;
     if (threads == 0) {
         throw std::invalid_argument("threads must be a positive integer");
@@ -375,6 +394,9 @@ NativeGradientResult differentiate_native(
                      "Cotangent shape must match expectation measurements");
 
     const auto& [threshold, weight, terms, contributions] = propagation_options;
+    if ((prefix != 0U) && (threshold != 0 || weight || semantics != "exact")) {
+        throw std::invalid_argument("Product prefix requires exact differentiation");
+    }
     const PropagationOptions options{threshold, weight, terms, contributions, max_workspace_bytes};
     GradientOptions gradient_options{
         GradientSemantics::Exact,
@@ -392,13 +414,144 @@ NativeGradientResult differentiate_native(
     auto* memory =
         max_workspace_bytes || track_workspace ? &workspace : std::pmr::get_default_resource();
     auto output = dispatch_width(num_wires, [&]<typename Word> {
-        const auto circuit = make_circuit<Word>(num_wires, one_wires, gates);
+        const auto circuit = make_circuit<Word>(num_wires, one_wires, gates, prefix);
         return execute_gradient(circuit, observables, slots, options, gradient_options, direction,
                                 cotangents, threads, memory);
     });
     std::get<5>(output) = workspace.peak_bytes();
     return output;
 }
+using Matrix = std::vector<std::vector<pauliprop::Scalar>>;
+using Local = std::array<pauliprop::Scalar, 2>;
+
+void validate_matrix(const Matrix& data, std::pair<std::size_t, std::size_t> shape) {
+    const auto [rows, columns] = shape;
+    if (rows == 0 || data.size() != rows) {
+        throw std::invalid_argument("Invalid batch size");
+    }
+    for (const auto& row : data) {
+        if (row.size() != columns) {
+            throw std::invalid_argument("Invalid batch width");
+        }
+        for (const auto value : row) {
+            pauliprop::detail::check_coefficient(value);
+        }
+    }
+}
+
+// Limit regrouping error before accumulating across samples and measurements.
+void validate_weight_range(const Matrix& weights) {
+    double smallest = 0;
+    double largest = 0;
+    for (const auto& row : weights) {
+        for (const auto value : row) {
+            const auto magnitude = std::abs(value);
+            largest = std::max(largest, magnitude);
+            if (magnitude > 0 && (smallest == 0 || magnitude < smallest)) {
+                smallest = magnitude;
+            }
+        }
+    }
+    if (std::ldexp(largest, -40) > smallest) {
+        throw std::invalid_argument("Shared cotangent dynamic range exceeds 2^40");
+    }
+}
+
+auto prepare_batch(const Matrix& angles, bool hadamard, std::pmr::memory_resource* memory) {
+    const auto width = angles.front().size();
+    std::pmr::vector<Local> states{memory};
+    states.reserve(width * angles.size());
+    for (const auto& sample : angles) {
+        for (const auto angle : sample) {
+            const auto sine = std::sin(angle);
+            const auto cosine = std::cos(angle);
+            states.push_back(hadamard ? Local{cosine, -sine} : Local{sine, cosine});
+        }
+    }
+    return states;
+}
+
+auto shared_native(std::uint32_t width, const std::vector<NativeGate>& gates,
+                   const std::vector<std::vector<NativeTerm>>& observables,
+                   const std::vector<std::size_t>& slots, const Matrix& angles, bool hadamard,
+                   const std::optional<Matrix>& weights, const NativePropagationOptions& limits,
+                   const std::tuple<std::size_t, std::size_t, std::optional<std::size_t>,
+                                    std::optional<std::size_t>>& resources) {
+    const auto& [budget, threads, cap, interval] = resources;
+    using namespace pauliprop;
+    const auto& [threshold, weight, terms, contributions] = limits;
+    if (threshold != 0 || weight || threads == 0 || observables.empty()) {
+        throw std::invalid_argument("Invalid shared options");
+    }
+    validate_matrix(angles, {angles.size(), width});
+    if (weights) {
+        validate_matrix(*weights, {angles.size(), observables.size()});
+        validate_weight_range(*weights);
+    }
+    WorkspaceResource workspace{cap};
+    const PropagationOptions options{threshold, weight, terms, contributions, cap};
+    const GradientOptions gradient{GradientSemantics::Exact, budget, interval};
+    Matrix output;
+    if (!weights) {
+        output.resize(angles.size(), std::vector<Scalar>(observables.size()));
+    }
+    std::vector<Scalar> vjp(slots.size());
+    std::vector<NativeStats> stats;
+    std::size_t replay = 0;
+    dispatch_width(width, [&]<typename Word> {
+        const auto circuit = make_circuit<Word>(width, {}, gates, 0);
+        gradient_detail::validate_gradient(circuit, options, gradient, false);
+        gradient_detail::validate_slots(circuit, slots);
+        const auto states = prepare_batch(angles, hadamard, &workspace);
+        const auto phi = [&](const Word& word, std::size_t row, Scalar scale) {
+            return propagation_detail::product_overlap(
+                word, std::span<const Local>{states}.subspan(row * width, width), scale,
+                weights.has_value());
+        };
+        const auto compute = [&](std::size_t index) {
+            const auto observable =
+                make_terms<Word>(observables[index], width, options, &workspace);
+            if (weights) {
+                const auto seed = [&](const Word& word) {
+                    Scalar total = 0;
+                    for (std::size_t row = 0; row < angles.size(); ++row) {
+                        total = detail::checked_sum(total, phi(word, row, (*weights)[row][index]));
+                    }
+                    return total;
+                };
+                return gradient_detail::cached_reverse<Word>(circuit, observable, slots, options,
+                                                             gradient, &workspace, seed);
+            }
+            auto [sum, statistics] = propagation_detail::propagate_sum<HashPauliSum<Word>, Word>(
+                circuit, observable, options, &workspace, 1);
+            const auto snapshot = sum.workspace_snapshot(&workspace);
+            for (std::size_t row = 0; row < angles.size(); ++row) {
+                Scalar value = 0;
+                for (const auto& term : snapshot) {
+                    value = detail::checked_sum(value, phi(term.word, row, term.coeff));
+                }
+                output[row][index] = value;
+            }
+            return gradient_detail::WorkingGradient{
+                0.,
+                std::pmr::vector<Scalar>{&workspace},
+                statistics,
+                false,
+            };
+        };
+        worker_detail::compute_ordered_windows(
+            observables.size(), threads, &workspace, compute, [&](std::size_t, const auto& result) {
+                stats.push_back(pack_stats(result.stats));
+                replay = propagation_detail::checked_count_add(replay, result.recomputed_steps);
+                for (std::size_t j = 0; j < result.gradient.size(); ++j) {
+                    vjp[j] = detail::checked_sum(vjp[j], result.gradient[j]);
+                }
+            });
+    });
+    return std::make_tuple(std::move(output), std::move(vjp), std::move(stats),
+                           workspace.peak_bytes(), replay);
+}
+
 } // namespace
 
 namespace nb = nanobind;
@@ -407,6 +560,7 @@ namespace nb = nanobind;
 // NOLINTBEGIN(bugprone-signed-bitwise, performance-unnecessary-value-param,
 // readability-identifier-length)
 NB_MODULE(_core, module) {
+    module.def("shared_native", &shared_native, nb::call_guard<nb::gil_scoped_release>());
     module.doc() = "C++ core bindings for PennyLane Pauli Propagation.";
     module.attr("__version__") = PAULIPROP_VERSION;
     module.def(
@@ -419,22 +573,22 @@ NB_MODULE(_core, module) {
                    nb::arg("max_terms").none(), nb::arg("max_input_contributions").none(),
                    nb::arg("storage") = "hash", nb::arg("threads") = 1,
                    nb::arg("max_workspace_bytes").none() = nb::none(),
-                   nb::call_guard<nb::gil_scoped_release>());
+                   nb::arg("product_prefix") = 0, nb::call_guard<nb::gil_scoped_release>());
     };
     bind_forward("execute_native", &execute_native<false>,
                  "Execute analytic Pauli expectation values.");
     bind_forward(
         "execute_native_with_stats", &execute_native<true>,
         "Execute analytic expectations and return per-measurement propagation statistics.");
-    module.def("differentiate_native", &differentiate_native,
-               "Compute first-order derivatives of analytic expectations.", nb::arg("num_wires"),
-               nb::arg("one_wires"), nb::arg("gates"), nb::arg("observables"), nb::arg("slots"),
-               nb::arg("propagation_options"), nb::arg("semantics"), nb::arg("max_gradient_terms"),
-               nb::arg("direction").none(), nb::arg("cotangents").none(), nb::arg("threads") = 1,
-               nb::arg("max_workspace_bytes").none() = nb::none(),
-               nb::arg("track_workspace") = false,
-               nb::arg("checkpoint_interval").none() = nb::none(),
-               nb::call_guard<nb::gil_scoped_release>());
+    module.def(
+        "differentiate_native", &differentiate_native,
+        "Compute derivatives. Slots index the suffix after product_prefix gates.",
+        nb::arg("num_wires"), nb::arg("one_wires"), nb::arg("gates"), nb::arg("observables"),
+        nb::arg("slots"), nb::arg("propagation_options"), nb::arg("semantics"),
+        nb::arg("max_gradient_terms"), nb::arg("direction").none(), nb::arg("cotangents").none(),
+        nb::arg("threads") = 1, nb::arg("max_workspace_bytes").none() = nb::none(),
+        nb::arg("track_workspace") = false, nb::arg("checkpoint_interval").none() = nb::none(),
+        nb::arg("product_prefix") = 0, nb::call_guard<nb::gil_scoped_release>());
 }
 // NOLINTEND(bugprone-signed-bitwise, performance-unnecessary-value-param,
 // readability-identifier-length)

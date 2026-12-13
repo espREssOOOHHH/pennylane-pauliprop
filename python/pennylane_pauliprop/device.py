@@ -89,7 +89,18 @@ class PauliPropagationDevice(Device):
         gradient_semantics="exact",
         max_gradient_terms=1_000_000,
         checkpoint_interval=None,
+        product_prefix=0,
     ):
+        if type(product_prefix) is not int or not 0 <= product_prefix <= 4096:
+            raise ValueError("product_prefix must be an integer between 0 and 4096")
+        if product_prefix and (
+            min_abs_coeff != 0
+            or max_weight is not None
+            or gradient_semantics != "exact"
+            or gradient_engine == "rewind"
+        ):
+            raise ValueError("product_prefix requires exact propagation and Cached Reverse")
+        self.product_prefix = product_prefix
         if storage not in ("hash", "sorted"):
             raise ValueError("storage must be 'hash' or 'sorted'")
         if isinstance(threads, bool) or not isinstance(threads, int) or threads <= 0:
@@ -157,10 +168,24 @@ class PauliPropagationDevice(Device):
             self._validate_tape(tape, differentiated=True)
             return method.expand_transform(tape, *args, **kwargs)
 
+        def shifted(tape, *args, **kwargs):
+            # Some transforms rebuild tapes with all parameters marked trainable.
+            # Only clear the fixed inputs validated before expansion.
+            tapes, postprocess = method.tape_transform(tape, *args, **kwargs)
+            end = self.product_prefix + int(tape.operations[0].name == "BasisState")
+            return tuple(
+                t.copy(
+                    trainable_params=[
+                        i for i in t.trainable_params if t.par_info[i]["op_idx"] >= end
+                    ]
+                )
+                for t in tapes
+            ), postprocess
+
         # Transform differentiation runs device preprocessing inside the ML
         # boundary, also on shifted tapes. Validate before the outer expansion.
         return qml.transform(
-            method.tape_transform,
+            shifted if self.product_prefix else method.tape_transform,
             expand_transform=expand,
             classical_cotransform=method.classical_cotransform,
             final_transform=method.is_final_transform,
@@ -251,6 +276,14 @@ class PauliPropagationDevice(Device):
             for wire in tape.wires:
                 if wire not in self.wires:
                     raise ValueError(f"Tape wire {wire!r} is not on this device")
+        if self.product_prefix:
+            start = int(bool(tape.operations) and tape.operations[0].name == "BasisState")
+            end = start + self.product_prefix
+            if end > len(tape.operations) or any(
+                op.name not in {"Hadamard", "RY"} for op in tape.operations[start:end]
+            ):
+                raise ValueError("product_prefix requires an initial H/RY sequence")
+
         for position, operation in enumerate(tape.operations):
             if operation.name == "BasisState":
                 if position != 0:
@@ -291,6 +324,8 @@ class PauliPropagationDevice(Device):
             if index >= len(tape.par_info):
                 raise ValueError("Invalid trainable parameter index")
             info = tape.par_info[index]
+            if self.product_prefix and info["op_idx"] < end:
+                raise ValueError("product_prefix must be non-trainable")
             if differentiated and info["op"].name == "BasisState":
                 raise ValueError("Trainable BasisState is unsupported")
             if differentiated and info["op"].name in _NOISE_CHANNELS:
@@ -495,7 +530,7 @@ class PauliPropagationDevice(Device):
             info = tape.par_info[index]
             if info["op"].name not in _ROTATIONS | _PAULI_ROTATIONS | {"GlobalPhase"}:
                 raise ValueError("Native derivatives require preprocessed rotation parameters")
-            slots.append(gate_indices[info["op_idx"]])
+            slots.append(gate_indices[info["op_idx"]] - self.product_prefix)
         return serialized, slots
 
     @staticmethod
@@ -609,7 +644,7 @@ class PauliPropagationDevice(Device):
             executions=1,
             tape_executions=1,
             native_propagations=len(stats),
-            native_gate_count=len(serialized[2]),
+            native_gate_count=len(serialized[2]) - self.product_prefix,
             results=self._measurements(values),
             resources=tape.specs["resources"],
             pauli_stats=tuple(dict(zip(_STAT_NAMES, row, strict=True)) for row in stats),
@@ -618,15 +653,16 @@ class PauliPropagationDevice(Device):
         self.tracker.record()
 
     def _run_tape_jobs(self, jobs, tape_count, kernel):
+        prefix = (self.product_prefix,) if self.product_prefix else ()
         # Tracker-visible calls keep completed-tape accounting on the caller.
         if self.tracker.active or self.threads == 1 or tape_count < 2:
             for tape, arguments, tail in jobs:
-                yield tape, arguments, kernel(*arguments, self.threads, *tail)
+                yield tape, arguments, kernel(*arguments, self.threads, *tail, *prefix)
             return
 
         def run(job):
             tape, arguments, tail = job
-            return tape, arguments, kernel(*arguments, 1, *tail)
+            return tape, arguments, kernel(*arguments, 1, *tail, *prefix)
 
         # Lower Python tapes on the caller and queue at most one worker window.
         workers = min(tape_count, self.threads)
@@ -643,6 +679,89 @@ class PauliPropagationDevice(Device):
                     raise preparation_error
                 if len(window) < workers:
                     break
+
+    def shared_forward(self, suffix, angles, *, hadamard=False):
+        """Return [batch, measurements] for one shared suffix after per-wire RY."""
+        return self._shared(suffix, angles, hadamard, None)
+
+    def shared_vjp(self, suffix, angles, cotangents, *, hadamard=False):
+        """Sum weighted derivatives over samples, returning one entry per tape slot."""
+        if cotangents is None:
+            raise ValueError("Missing shared cotangents")
+        return self._shared(suffix, angles, hadamard, cotangents)
+
+    @staticmethod
+    def _batch_matrix(data, columns):
+        # Check leaves before NumPy can strip an autodiff scalar's metadata.
+        def trainable(value):
+            if isinstance(value, (tuple, list)):
+                return any(trainable(item) for item in value)
+            return qml.math.requires_grad(value)
+
+        if trainable(data):
+            raise ValueError("Shared batch inputs must be non-trainable")
+        matrix = np.asarray(data)
+        if (
+            matrix.ndim != 2
+            or not len(matrix)
+            or matrix.shape[1] != columns
+            or matrix.dtype.kind not in "iuf"
+            or not np.isfinite(matrix).all()
+        ):
+            raise ValueError("Expected a finite real batch matrix with matching width")
+        return matrix.astype(float).tolist()
+
+    def _shared(self, suffix, angles, hadamard, cotangents):
+        if (
+            self.product_prefix
+            or self._lossy
+            or self.gradient_semantics != "exact"
+            or self.storage != "hash"
+        ):
+            raise ValueError("Shared execution requires exact hash storage without product_prefix")
+        if not isinstance(suffix, qml.tape.QuantumScript) or type(hadamard) is not bool:
+            raise ValueError("Provide one shared tape and a boolean hadamard flag")
+        if (
+            not suffix.measurements
+            or any(not isinstance(m, qml.measurements.ExpectationMP) for m in suffix.measurements)
+            or any(op.name == "BasisState" for op in suffix.operations)
+        ):
+            raise ValueError("Shared execution requires expectations and no state preparation")
+        (width, _, gates, obs), slots = self._serialize(suffix, differentiated=True)
+        inputs = self._batch_matrix(angles, width)
+        weights = None if cotangents is None else self._batch_matrix(cotangents, len(obs))
+        if weights is not None and len(weights) != len(inputs):
+            raise ValueError("Cotangent batch size mismatch")
+        values, grad, stats, peak, replay = _core.shared_native(
+            width,
+            gates,
+            obs,
+            slots,
+            inputs,
+            hadamard,
+            weights,
+            self._propagation_options(),
+            (
+                self.max_gradient_terms,
+                self.threads,
+                self.max_workspace_bytes,
+                self.checkpoint_interval,
+            ),
+        )
+        if self.tracker.active:
+            sweeps = 0 if weights is None else len(stats)
+            self.tracker.update(
+                batch_size=len(inputs),
+                native_gate_count=len(gates),
+                native_propagations=len(stats),
+                reverse_sweeps=sweeps,
+                trace_builds=sweeps,
+                recomputed_steps=replay,
+                peak_workspace_bytes=peak,
+                pauli_stats=tuple(dict(zip(_STAT_NAMES, row, strict=True)) for row in stats),
+            )
+            self.tracker.record()
+        return np.asarray(values if weights is None else grad)
 
     def execute(self, circuits, execution_config=None):
         """Evaluate primal tapes from preprocessing or a direct forward-only call."""

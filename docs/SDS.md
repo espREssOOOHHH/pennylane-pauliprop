@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | PP-SDS-001 |
 | 版本 | 0.2.0-draft |
-| 日期 | 2026-12-09 |
+| 日期 | 2026-12-13 |
 | 本轮软件发布目标 | v0.0.4（M0–M9） |
 | 项目暂定名 | `pennylane-pauliprop` |
 | C++ 核心库 | `libpauliprop` |
@@ -49,6 +49,10 @@
 | FR-14b | Cached Reverse checkpoint/recompute | P1，M10 条件实施 | T50–T54 |
 | FR-14c | FP32 或混合精度 | P2 | 独立精度契约及 benchmark |
 | FR-14d | 分片存储及共享传播 | P2 | 由 profiling 决定 |
+| FR-M11.5a | FR-14d 子项，输入乘积态 overlap | P1 | T59–T60 |
+| FR-M11.5b | FR-14d 子项，Exact Shared Batch Forward | P1 | T61、T63 |
+| FR-M11.5c | FR-14d 子项，Exact Shared Batch VJP | P1 | T62–T63 |
+| FR-M11.5d | 真实训练与资源验收 | P1 | T64–T65 |
 | FR-15 | GPU、Monte Carlo、symbolic surrogate、梯度感知截断、高阶导数 | P2 | 独立提案 |
 
 FR-13 与 FR-14 保留为父级追踪 ID，现有 T01–T44 的编号和验收含义沿用。
@@ -122,6 +126,33 @@ Hermitian observables 采用实系数；代数乘法的相位单独表示。初�
 ### 4.3 初态 overlap
 
 对计算基态 `|b⟩`，若 P 含 X 或 Y（即 x 非零），overlap=0，否则为 `(-1)^popcount(z&b)`。不需要显式构造包含 2^n 个 Z 词的密集初态向量。全零态是 b=0 的特例。
+
+### M11.5 乘积态与共享前向
+
+仅当电路可合法拆成 `U(x,θ) = Uθ Uenc(x)`（右侧先作用），且输入前缀产生无纠缠乘积态时，才可移除该前缀的传播任务。
+
+令 `ρ_b = ⊗ᵢ ρ_{b,i}`，每个局部态由 Bloch 分量 `(rX,rY,rZ)` 表示。对 Pauli Word `P`：
+
+```text
+φ_b(P) = Tr(ρ_b P) = ∏ᵢ r_{b,i,Pᵢ},  r_{b,i,I}=1
+```
+
+对于 `RY(x)|0>`，局部分量为 `(sin x, 0, cos x)`；先 H 后 RY(x) 为 `(cos x, 0, -sin x)`。必须按真实门序计算，不能用交换门序或等价合并假设代替验证。优先支持输入端 H/RY 组合；其他单线准备门是否支持由 ADR 明确。
+
+内部可采用 `ProductState` 或等价的局部特征表示，扩展现有 basis overlap。若提供外部 Bloch 输入，必须校验 shape、有限实数、wire 对齐及物理合法性（Bloch 范数 ≤1，允许明确的 FP64 容差）；若仅支持纯乘积态，则明确范数条件。保留固定/动态 wire、BasisState 及跨 limb 语义。
+
+移除编码门仅对 Exact 数学等价；LocalTruncated 中门日程改变可能导致不同 mask，故第一版显式拒绝有损配置（包括非空 weight 上限）以及 Rewind。
+
+**共享前向**
+
+对共享线路（含允许的固定噪声时使用相应 Heisenberg 对偶）及每个 native observable `O_m`：
+
+```text
+Eθ†(O_m) = Σ_P c[m,P](θ) P
+f[b,m]   = Σ_P c[m,P](θ) φ_b(P)
+```
+
+只传播共享线路一次/observable，再分块或流式收缩全部样本的 overlap。不得默认物化 B×S 的完整特征矩阵；B=32、S=667,888 时，仅 FP64 特征矩阵就约 163.1 MiB。必须限制临时缓冲并记录开销。
 
 ## 5. 核心数据类型与 API 契约
 
@@ -346,6 +377,24 @@ M4 的 Rewind 在最终算符 support 上初始化 dual，按逆门传播，再�
 
 单 tape k 个测量、p 个可训练标量，C++ 统一 `values[k]`，`jacobian[k,p]`，`jvp[k]`，`vjp[p]`。计算 `Jᵀv` 的最保守实现是分别计算各测量梯度并加权累积（不物化完整 J）；在 Exact 模式，可将 observable 合并成 `Σv_i O_i` 计算一次 VJP。LocalTruncated/ApproximateRewind 禁止默认执行此合并，因为截断路径不保证线性。零参数/零 cotangent 必须返回形状正确的空/零结果。`execute_and_compute_*` 复用同次 forward 的 trace、结果和统计；不能重复执行后悄悄返回不同截断结构。
 
+### 7.6 Exact Shared Batch VJP
+
+实验入口只接受全零权重或非零 cotangent 绝对值跨度不超过 2^40 的请求。
+超界须在传播前拒绝。中间溢出或乘积态 dual 非零因子乘至零须明确报错，
+即使解析结果有限。FP64 重排对严重相消不保证相对误差，不隐式回退。
+详见 M11.5 ADR 的范围约定。
+
+令 `w[b,m] = ∂L/∂f[b,m]`，共享参数梯度为：
+
+```text
+λ[m,P] = Σ_b w[b,m] φ_b(P)
+∂L/∂θ_j = Σ_m Σ_P λ[m,P] ∂c[m,P]/∂θ_j
+```
+
+在 Cached Reverse 的终端 structural support 上初始化 `λ`，而非仅对非零 primal 项初始化。这样即使 primal 为零，结构支撑上的非零导数仍能贡献梯度。反向使用现有 dual gather、物理参数槽位和 checkpoint/recompute，不另建数学引擎。
+
+每个 observable 的样本累加顺序固定；测量之间仍按既有顺序归约。不同线程配置不得改变同一新路径的结果或异常顺序（沿用现行确定性契约）。新旧路径改变了浮点运算顺序，采用预先登记的容差比较，而非强制逐字节相同。
+
 ## 8. PennyLane Device 适配层
 
 ### 8.1 Python 公共 API
@@ -500,6 +549,21 @@ dependencies = ["pennylane>=0.45.1,<0.46"]
 
 依赖范围是拟定策略；CI 初期精确锁定 0.45.1，发布前再确认整段范围。capabilities.toml 可选，P0 使用明确的 operation/observable/measurement 白名单与验证 transforms；如果添加 TOML，须保证描述与实现一致并使用版本对应 schema，不能把 TOML 视作自动获得 Catalyst 支持。tracker 应记录执行 batch、tape executions、导数调用及 Pauli stats，不把逻辑 shots 记作真实采样。参考官方 Device tracker conventions，禁止双重计数。
 
+### 8.6 显式共享入口
+
+**接口区分：** 普通 tape batch 的 VJP 返回逐 tape 结果；本 shared VJP 是对同一组共享参数的梯度贡献之和，不能替换前者。显式入口的逻辑形状如下。
+
+```text
+shared_forward(shared_circuit, product_states, observables) -> [B,M]
+shared_vjp(shared_circuit, product_states, observables, cotangents, slots) -> [P]
+```
+
+实际 API 命名和 PennyLane/Torch 接入方式由 ADR 确定。必须验证 batch cotangent shape `[B,M]`、非有限值、参数槽位、重复共享参数的链式法则，以及样本顺序。调用者应能确认参数更新后不会复用过期系数。第一版允许 forward 与 backward 分开、backward 重建一次共享 trace，但不能按样本重复重建。
+
+只有样本之间共享相同的后缀门结构、wire 映射、门参数数值、固定噪声概率、observable 定义和微分槽位时才能共享。样本变化仅允许发生在已提取的非训练输入前缀。若同一个用户参数同时出现在输入编码与共享线路，或样本相关参数出现在后缀，必须拒绝该优化入口；不得将参数仅按数值相等误判为可安全共享。
+
+单样本及共享入口见 [ADR](adr/2026-12-13_m11.5-product-state-shared-batch-vjp.md)。B=0 必须拒绝。默认路径保持原状。
+
 ## 9. Python/C++ 边界、并行和资源
 
 核心接口建议集中在 `execute_batch`, `jacobian_batch`, `jvp_batch`, `vjp_batch`, `execute_and_jacobian_batch`, `execute_and_vjp_batch`, `execute_and_jvp_batch`。每个接口接收已校验的 IR batch 与 Options；不强制所有 tapes 拥有相同 k/p。结果由 C++ owning buffers 承载，Python 转换后拥有明确 lifetime；不得返回指向复用 workspace 的悬空 view。
@@ -513,6 +577,29 @@ nanobind 在转换输入后释放 GIL，纯 C++ 计算期间以拥有输入或�
 `max_workspace_bytes` 的作用域为每个 native tape。并发测量和块级候选共享该 tape 的计量对象。多个 tape 各有独立预算。计量覆盖 native scratch 的实时申请字节，包含已分配容量和分配器收到的请求大小。输入电路表示独立于这项限制，包括已序列化的不可变输入以及 native `BasicCircuit` 的 gate IR 和 Clifford wire 向量。拥有型 API 输出、系统线程栈与运行库内部开销也独立于预算。解析后的 observable terms 作为工作区计入。Tracker 的 `peak_workspace_bytes` 记录每次 native tape 的实测工作区峰值，分开于进程 RSS。并行分配的实际重叠会改变峰值和临界预算下的通过结果。需要稳定的并发执行时保留预算余量，单次观测的并行峰值不能作为后续调用的通过保证。
 
 错误分类：`InvalidCircuit`, `UnsupportedOperation`, `UnsupportedMeasurement`, `UnsupportedGradient`, `ResourceLimitExceeded`, `NumericalError`。在 bindings 映射为明确 Python 异常；公开消息含 gate/tape index 或资源统计，但不包含无关用户数据。禁止 fast-math 默认开启；ASan/UBSan/TSan（支持时）覆盖相位、宽位移、排序归并、并发和生命周期。
+
+### M11.5 工作区和统计
+
+沿用 `max_terms`、`max_input_contributions`、`max_gradient_terms`、`max_workspace_bytes`。在新 shared 调用中明确资源作用域：每次 shared 调用中，一个共享逻辑任务对应一个共享原生工作区，所有适用的存活 trace、checkpoint、dual、batch 收缩临时缓冲和 worker 窗口受同一 PMR 上限约束；Python 输入/输出等排除项按现有契约逐项声明。不能通过把大缓冲转入非 PMR 容器绕过预算。
+
+对每个计数明确逻辑测量与 native observable 的区别、每次调用还是每个样本的口径。建议诊断（命名可调整）：
+
+```text
+peak_terms_shared_suffix
+peak_terms_inside_encoding (旧路径 profiling)
+terms_at_encoding_boundary
+gradient_trace_entries / peak_live_gradient_entries
+peak_workspace_bytes
+native_propagations
+reverse_sweeps / trace_builds
+recomputed_steps
+batch_size
+batch_contraction_time
+```
+
+`recomputed_steps` 继续只计实际 replay 的非 no-op 门数，不乘样本数；逻辑传播统计不因 checkpoint 重放而重复计数。区分前向调用与 backward trace 构建。拒绝空 batch。预算失败不得返回部分结果；必须验证同一 Device/资源的重试。
+
+逐调用累计实际 native 任务、trace 和 sweep 次数，峰值取最大值。维持单层并行、GIL 释放和 worker 回收规则。输入线路、局部态输入及 Python I/O 排除，收缩暂存必须计入。
 
 ## 10. 仓库与构建组织
 
@@ -639,6 +726,15 @@ M9 至 M11 的噪声与 checkpoint 验收如下。
 | T56 | 双线噪声纠缠电路的 Exact/Local 梯度、结构零、固定掩码及多测量 JVP/VJP，与独立 dense 或 `default.mixed` 对照 |
 | T57 | 非法或重复 wire、非法或可训练概率、Rewind、未知通道拒绝；检查零概率日程、资源上限、失败后重试及混合测量回归 |
 | T58 | 用实际目标电路记录误差、时间、RSS、PMR 及候选数；既有 T 用例全回归，Linux/macOS 门禁及公共接口 ADR 齐备 |
+| T59 | Product-state overlap：独立 dense oracle 对照完整输入编码和直接 overlap；H/RY 门序、非对称角度、零/特殊角、I/X/Y/Z、固定/动态 wire、非零 BasisState（若支持）、1/2/4/8 limb 边界；不支持的前缀显式拒绝。 |
+| T60 | Product-state Exact 梯度：与旧完整线路及独立解析/dense oracle 对照 Jacobian/JVP/VJP；零 primal 非零导数、跨门相消、共享参数、固定噪声（至少 M7/M9 代表性通道；M11 双线若在共享路径支持则必测）、checkpoint None/1/2/16/大于有效门数，验证 no-op 及重放统计。 |
+| T61 | Shared Batch Forward：B=1/2/8/16/32/64，样本差异、重复样本、多个不同 observable、非对称 wire、跨 limb；与逐样本原路径对照；断言实际共享传播次数与 B 无关。 |
+| T62 | Shared Batch VJP：与逐样本 VJP 按固定顺序求和、独立 Jacobian 转置乘积及损失中心差分对照；随机、有正负、全零及相消 cotangent；空参数、共享变量、结构零、独立测量及 checkpoint；断言 trace/reverse 次数与 B 无关。 |
+| T63 | 接口及资源：拒绝非法 shape、非有限输入、非法 wire/slot、训练输入编码、非共享后缀、Local/Rewind；普通 tape batch 契约不变；1/2/4/8 线程、PMR 及词条临界值、收缩/重放/worker 失败后同资源重试、GIL 释放与 sanitizer。 |
+| T64 | 真实训练：冻结 32 样本、48 逻辑测量、16 参数 workload；同初态、同数据、同损失与优化器设置，对照旧路径的输出、loss、梯度及至少一次 optimizer step；优先验证真实使用框架，明确其他框架的支持与拒绝范围。 |
+| T65 | 性能与完整回归：双平台 Release 同机配对，保存原始样本、逐门峰值、RSS/PMR、时间和误差；T01–T58 既有回归、Linux/macOS quality、ASan/UBSan 及适用 TSan；验证隔离 wheel 的新增入口及旧 API。 |
+
+小规模良态 oracle 建议起始容差 `atol=1e-12, rtol=1e-10`，梯度有限差分使用独立 h sweep 并按参考误差设定容差。真实 workload 在 profiling 后预登记 max absolute error、relative L2（零向量单独处理）和梯度方向误差；不得事后为通过而放宽。
 
 额外关键 fixture：`RY(θ)|0⟩` 的 Z 期望值 cosθ、梯度 -sinθ；`RX(θ)|0⟩` 的 Y 期望值 -sinθ；Bell state XX=1、YY=-1、ZZ=1；共享变量 `RY(x); RY(x)` 的 Z 梯度 -2sin(2x)。测试近似 VJP 不误用合并 observable。有限差分对照固定 mask 时，应同时确保 ±h 两侧 mask 相同，否则此测试不能证明 local gradient 错误。
 
@@ -664,6 +760,35 @@ macOS arm64 与 WSL2 Linux x86_64 各自做新旧提交的同机配对。记录 
 Release 构建、至少两次预热和五个稳态样本，报告中位数与 MAD，并区分
 RSS 和原生 PMR 峰值。共享 CI runner 做性能冒烟，性能结论使用受控主机的数据。
 
+### M11.5 训练验收
+
+#### 不依赖机器性能的硬性指标
+
+- Exact 数值及接口契约不退化；T59–T64 均通过。
+- 已提取输入编码前缀不再进入 Pauli 展开和 trace/replay。
+- 对共享后缀的单个 forward 调用或单个 VJP 调用，每个 native observable 仅需一次逻辑传播/trace（checkpoint 的 replay 额外计数）。
+- 若 48 个逻辑测量恰好各对应一个 native observable，则 B=32 时每个阶段的传播任务从 1,536 降为 48；若测量 lowering 不同，按实际 native 数量 M_native 比较 B×M_native 与 M_native。该指标不是 32 倍端到端加速承诺。
+- 不物化无界 B×S 特征矩阵，不绕过预算或吞没异常。
+
+#### 拟议性能目标（M11.5-0 后在 ADR 预登记）
+
+| 指标 | 初步目标 |
+|---|---|
+| B=32 端到端训练 step | 相对同机 M11 Exact baseline 至少 2× 加速 |
+| 单样本峰值原生工作区 | 争取降低 ≥50%；若 217.6 MiB 基线可在同配置重现，则约 ≤108.8 MiB |
+| Pauli 峰值项数 | 依据逐门归因登记；无编码展开是硬条件，不能预设参数化后缀的项数下降比例 |
+| 梯度词条预算 | 争取在默认 100 万下完成；若后缀本身仍超过上限，报告原因和实际需求，不通过默默提高默认值过关 |
+
+这些不是当前已实现的收益。若达不到已登记的性能门槛，记录瓶颈、正确性、失败和权衡，依据 ADR 决定继续优化或缩小交付范围，不得宣称完整 M11.5 性能验收通过。
+
+#### 基准方法
+
+同一平台配对：M11 原始完整编码逐样本路径、单样本乘积态路径、Shared Forward、Shared VJP；使用相同参数、数据、测量、精度、线程预算、资源上限和等价 loss reduction（sum/mean 不得混淆）。分别报告 native kernel、前向+VJP 和完整训练 step 时间，避免把单次共享传播和完整训练耗时直接相除。
+
+至少 B=1/8/32，线程数 1/4（可按硬件扩充），固定 checkpoint None 与代表性间隔，另报告单段/间隔 1 的无收益边界。每例至少两次预热、七次正式采样（或现行 SDS 更严格要求），记录 median/MAD、PMR、每例独立进程 RSS、实际传播/trace/replay 次数及误差。OOM、预算失败、超时均保留。记录完整 commit、编译器、Release flags、CPU/vCPU、内存、WSL2 限制和依赖版本。禁止跨平台绝对时间相除充当优化加速比。
+
+macOS arm64 与 WSL2/Linux x86_64 做本地开发与受控性能复验；GitHub Actions 做合并门禁；正式 manylinux 与原生 Windows 验收仍按现行 SDS 独立进行，WSL2 不替代它们。
+
 ## 13. 实施里程碑与 Definition of Done
 
 | 里程碑 | 产物 | 退出标准 | 粗略单人工作量 |
@@ -681,6 +806,7 @@ RSS 和原生 PMR 峰值。共享 CI runner 做性能冒烟，性能结论使用
 | M9 | 固定概率单线噪声扩展 | T45–T49，保留 T01–T44；拆成 M9a、M9b | 待估计 |
 | M10 | Cached Reverse profiling；有依据时实现 checkpoint/recompute | 先定位瓶颈，满足实施条件后执行 T50–T54 | 取决于 profiling |
 | M11 | 纠缠层后的固定双线相关 XX 翻转 | T55–T58，既有能力全回归 | Bell 奇偶校验与独立 Kraus oracle |
+| M11.5 | Product-State Encoding & Shared Batch VJP | T59–T65 | 真实训练与双平台配对证据 |
 
 估计约 3–5 个月量级，取决于并行内核与原生梯度验证；不是承诺排期。M1/M2 可以先将 C++ 作为独立库开发；M3 接口冻结后，M4a/M4b 可在相同传播原语上独立推进。
 
@@ -778,6 +904,20 @@ tag 工作流从同一 sdist 构建并验证正式 wheel，每次构建归档一
 | P04 | PyPI 仅由受保护的 `pypi` Environment 上传同一候选的六个 wheel 和一个 sdist |
 | P05 | GitHub Release 仅在 PyPI 发布成功后创建，资产与发布候选逐字节一致；发布后核对索引文件及候选 SHA-256 |
 | P06 | PyPI 首发完成后，双语 README 才公开 `pip`/`uv` 安装命令及 wheel 支持范围 |
+
+### 13.6 M11.5 近期训练优化
+
+依赖 M4/M5/M10/M11，独立发布线不受影响。保持 FP64 和 Apply → Merge → Truncate，不得隐式近似或提高预算。
+
+| 阶段 | 任务 | 可交付物 |
+|---|---|---|
+| M11.5-0 | 冻结真实 workload，逐门/逐测量 profiling，建立 M11 baseline | 原始数据、线路与测量定义、归因和预登记性能门槛 |
+| M11.5a | Product-state overlap，先完成单样本 Exact 前向与导数 | 编码不进入 Pauli 展开；独立 oracle 及旧路径对照 |
+| M11.5b | Shared Batch Forward，流式或分块收缩 | B×M 输出，传播次数不随 B 增长 |
+| M11.5c | Shared Batch VJP 与 checkpoint 集成 | 共享参数梯度，trace/reverse 次数不随 B 增长 |
+| M11.5d | 真实训练、资源和双平台回归 | loss、梯度、优化器更新及性能验收记录 |
+
+本阶段不承诺 FP32、分片存储、GPU、任意 PTM 扩展、任意纠缠初态、数据重上传、输入编码梯度、跨优化器 step 的持久化 trace cache、自动 checkpoint 规划、Shared LocalTruncated / Rewind，也不承诺跨不同 observable 的联合传播。普通概率/方差接口保持既有支持；新 shared 训练入口优先覆盖真实任务所需的固定实系数 Pauli expectation。概率等其他输出仅在明确需求、独立验收及 ADR 确认后纳入；方差梯度仍拒绝。
 
 ## 14. 风险、待决问题与 PoC
 
