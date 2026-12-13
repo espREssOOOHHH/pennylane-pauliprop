@@ -263,7 +263,7 @@ def test_concurrent_workspace_cap_and_same_device_recovery(mode):
         np.testing.assert_array_equal(run(constrained, small), run(roomy, small))
 
 
-@pytest.mark.parametrize("mode", ["forward", "vjp"])
+@pytest.mark.parametrize("mode", ["forward", "vjp", "shared_forward", "shared_vjp"])
 def test_another_native_call_completes_during_a_native_call_with_gil_released(mode):
     import sys
     from threading import Event
@@ -278,6 +278,18 @@ def test_another_native_call_completes_during_a_native_call_with_gil_released(mo
     gates = [("RY", [0], 0.4)] * 4
 
     def native(terms):
+        if mode.startswith("shared"):
+            return _core.shared_native(
+                13,
+                gates,
+                [terms, terms],
+                [0, 1, 2, 3],
+                [[0.0] * 13],
+                False,
+                [[1.0, 1.0]] if mode == "shared_vjp" else None,
+                (0.0, None, None, None),
+                (1000000, 2, None, 2),
+            )[:2]
         if mode == "forward":
             return _core.execute_native(13, [], gates, [terms], 0.0, None, None, None)
         packet = _core.differentiate_native(

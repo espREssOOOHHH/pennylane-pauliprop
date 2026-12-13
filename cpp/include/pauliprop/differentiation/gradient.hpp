@@ -14,6 +14,7 @@
 #include <set>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -334,11 +335,12 @@ void replay_reverse_trace(const BasicCircuit<Word>& circuit, const PropagationOp
     }
 }
 
-template <typename Word>
+template <typename Word, typename Seed = std::nullptr_t>
 inline WorkingGradient
 cached_reverse(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> observable,
                std::span<const std::size_t> slots, const PropagationOptions& options,
-               const GradientOptions& gradient, std::pmr::memory_resource* memory) {
+               const GradientOptions& gradient, std::pmr::memory_resource* memory,
+               Seed seed = nullptr) {
     using namespace propagation_detail;
     WorkingGradient result{0.0, std::pmr::vector<Scalar>(slots.size(), memory), {}, false};
     std::pmr::vector<Term<Word>> terms{memory};
@@ -358,9 +360,17 @@ cached_reverse(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> ob
         }
         const auto count =
             build_reverse_trace(circuit, options, gradient, state, stored, result, memory);
-        result.expectation = overlap<Word>(terms, circuit.initial_state);
+        if constexpr (std::is_same_v<Seed, std::nullptr_t>) {
+            result.expectation = overlap<Word>(terms, circuit.initial_state);
+        }
         for (const auto& word : state.support) {
-            const auto coeff = overlap_word(word, circuit.initial_state);
+            const auto coeff = [&] {
+                if constexpr (std::is_same_v<Seed, std::nullptr_t>) {
+                    return overlap_word(word, circuit.initial_state);
+                } else {
+                    return seed(word);
+                }
+            }();
             if (coeff != 0.0) {
                 dual.add(word, coeff);
             }

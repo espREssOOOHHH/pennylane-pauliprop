@@ -107,6 +107,25 @@ parameter-shift 和有限差分沿用前向传播。启用 checkpoint 必须使�
 与 Approximate Rewind 互斥。间隔为 1 或形成单段时，工作区可能增大。
 超过预算会抛出异常。
 
+### 共享训练实验接口（仅开发版源码）
+
+共享 VJP 拒绝非零权重绝对值之比超过 2^40 的请求。中间溢出或非零因子构造 dual 时乘至零会抛出 OverflowError。严重相消仍可能损失精度。
+
+使用一条 Exact、Hash 后缀，按设备线序传入固定 RY 角度。若每线先施加 H，
+两次调用都传入 `hadamard=True`。前向返回 NumPy 期望矩阵，VJP 按训练槽位
+返回批量加权和。重复使用同一变量时需自行应用链式法则。下面计算批均值的梯度。
+单 tape 可用 `product_prefix=N` 折叠可选 BasisState 后的 N 个非训练 H/RY 门。
+
+```python
+import pennylane as qml
+
+dev = qml.device("pauliprop.cpu", wires=1)
+suffix = qml.tape.QuantumScript([qml.RY(0.3, 0)], [qml.expval(qml.Z(0))], trainable_params=[0])
+angles = [[0.1], [0.2]]
+values = dev.shared_forward(suffix, angles)
+gradient = dev.shared_vjp(suffix, angles, [[0.5], [0.5]])
+```
+
 ## 软件栈与参考资料
 
 - C++20 核心，使用 CMake 和 nanobind 构建 Python 扩展，使用 scikit-build-core 打包。
@@ -225,6 +244,27 @@ observables in `recomputed_steps`. JVP uses Forward AD. Parameter-shift and
 finite differences use forward propagation. Checkpointing requires Cached
 Reverse and rejects Approximate Rewind. An interval of 1 or a single segment
 can increase workspace use. Budget failures raise an exception.
+
+### Experimental shared training (source checkout only)
+
+Shared VJP rejects nonzero cotangent magnitude ratios above 2^40. Intermediate overflow or dual products rounding to zero from nonzero factors raise OverflowError. Ill-conditioned cancellation can still lose precision.
+
+Use one Exact hash suffix and fixed RY inputs in device wire order. Set
+`hadamard=True` on both calls for H before each RY. Forward returns a NumPy
+batch of expectations. VJP sums weighted contributions per trainable tape
+slot. Apply the classical chain rule for tied slots. The example differentiates
+the batch mean. For a single tape, `product_prefix=N` folds the first N
+non-trainable H/RY gates after an optional BasisState into the input state.
+
+```python
+import pennylane as qml
+
+dev = qml.device("pauliprop.cpu", wires=1)
+suffix = qml.tape.QuantumScript([qml.RY(0.3, 0)], [qml.expval(qml.Z(0))], trainable_params=[0])
+angles = [[0.1], [0.2]]
+values = dev.shared_forward(suffix, angles)
+gradient = dev.shared_vjp(suffix, angles, [[0.5], [0.5]])
+```
 
 ## Software stack and references
 

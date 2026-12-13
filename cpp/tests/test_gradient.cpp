@@ -544,3 +544,24 @@ TEST_CASE("Correlated XX checkpoint can exhaust the term budget during replay", 
     CHECK((retry.expectation == full.expectation));
     CHECK((retry.gradient == full.gradient));
 }
+
+TEST_CASE("Real product states preserve structural support at zero", "[T59][T60][T62]") {
+    auto state = BasisState::zero(1);
+    state.prepare(0, true, 0.0);
+    const Circuit circuit{
+        1,
+        state,
+        {PauliRotationOperation{PropagationWord::from_string("Y"), 0.0}},
+    };
+    const std::array observable{Term{PropagationWord::from_string("Z"), 1.0}};
+    const std::array<std::size_t, 1> slots{0};
+    const auto result = differentiate(circuit, observable, slots);
+    CHECK((result.expectation == 0.0));
+    CHECK((result.gradient.front() == Catch::Approx(-1.0)));
+    WorkspaceResource workspace{std::nullopt};
+    const auto shared = gradient_detail::cached_reverse<PropagationWord>(
+        circuit, observable, slots, {}, {}, &workspace,
+        [&](const auto& word) { return 2.0 * propagation_detail::overlap_word(word, state); });
+    CHECK((shared.gradient.front() == Catch::Approx(-2.0)));
+    CHECK_THROWS_AS(state.prepare(1, false, 0.0), std::invalid_argument);
+}
