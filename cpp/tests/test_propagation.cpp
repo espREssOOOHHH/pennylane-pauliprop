@@ -928,7 +928,7 @@ auto propagation_statistics(const PropagationStats& stats) {
                     stats.generated_terms, stats.merged_terms, stats.discarded_terms);
 }
 
-void require_same_sequence(const Observable& actual, const Observable& expected) {
+template <typename Terms> void require_same_sequence(const Terms& actual, const Terms& expected) {
     REQUIRE((actual.size() == expected.size()));
     for (std::size_t index = 0; index < expected.size(); ++index) {
         REQUIRE((actual[index].word == expected[index].word));
@@ -1299,14 +1299,9 @@ TEST_CASE("Correlated XX preserves zero primals with a nonzero map", "[T55]") {
         return result;
     };
     CHECK(emitted(channel, single).empty());
-    const auto parity_zero = emitted(channel, parity);
-    REQUIRE(parity_zero.size() == 1);
-    CHECK(parity_zero.front().word == parity);
-    CHECK(parity_zero.front().coeff == 0.0);
-    const auto single_zero = emitted(CorrelatedXXFlip{{64, 63}, 0.25}, single);
-    REQUIRE(single_zero.size() == 1);
-    CHECK(single_zero.front().word == single);
-    CHECK(single_zero.front().coeff == 0.0);
+    require_same_sequence(emitted(channel, parity), std::vector{Term{parity, 0.0}});
+    require_same_sequence(emitted(CorrelatedXXFlip{{64, 63}, 0.25}, single),
+                          std::vector{Term{single, 0.0}});
 }
 
 TEST_CASE("Correlated XX counts only nonzero candidates", "[T55][T57]") {
@@ -1319,9 +1314,9 @@ TEST_CASE("Correlated XX counts only nonzero candidates", "[T55][T57]") {
     const std::array input{Term{single, 1.0}, Term{parity, 0.5}};
     const auto result = propagation_detail::propagate_sum<HashPauliSum<Word>, Word>(
         circuit, input, {}, std::pmr::get_default_resource(), 1);
-    CHECK(result.first.size() == 1);
-    CHECK(result.first.find(parity) == 0.5);
-    CHECK(result.second.generated_terms == 1);
+    CHECK((result.first.size() == 1));
+    CHECK((result.first.find(parity) == 0.5));
+    CHECK((result.second.generated_terms == 1));
 }
 
 namespace {
@@ -1332,9 +1327,9 @@ void check_correlated_xx_word(const BasicCircuit<PropagationWord>& circuit,
     const std::array input{Term{word, 1.0}};
     const auto [sum, stats] = propagation_detail::propagate_sum<Sum, PropagationWord>(
         circuit, input, {}, std::pmr::get_default_resource(), 1);
-    CHECK(sum.size() == static_cast<std::size_t>(expected != 0.0));
-    CHECK(sum.find(word) == expected);
-    CHECK(stats.generated_terms == sum.size());
+    CHECK((sum.size() == static_cast<std::size_t>(expected != 0.0)));
+    CHECK((sum.find(word) == expected));
+    CHECK((stats.generated_terms == sum.size()));
 }
 
 template <typename Sum>
