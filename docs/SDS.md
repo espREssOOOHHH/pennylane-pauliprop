@@ -540,7 +540,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pennylane-pauliprop"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = ["pennylane>=0.45.1,<0.46"]
 
 [project.entry-points."pennylane.plugins"]

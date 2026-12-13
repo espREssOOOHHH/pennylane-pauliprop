@@ -20,20 +20,20 @@ flowchart LR
 
 ## 安装
 
-使用标准 CPython 3.12–3.14 从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.5/) 安装。
+使用标准 CPython 3.12–3.14 从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.6/) 安装。
 官方 wheel 支持 Linux 和 WSL2 x86_64（glibc 2.28+）及 macOS 15+ arm64。
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.5
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.6
 ```
 
-也可以从 [v0.0.5 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.5) 下载匹配的 wheel，
+也可以从 [v0.0.6 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.6) 下载匹配的 wheel，
 在同一虚拟环境中安装。以下以 macOS 15+、Apple Silicon 和 CPython 3.13 为例。
 
 ```sh
-python -m pip install ./pennylane_pauliprop-0.0.5-cp313-cp313-macosx_15_0_arm64.whl
+python -m pip install ./pennylane_pauliprop-0.0.6-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
 设备运行无需 Julia。[安装教程](docs/2026-12-09_installation.md)包含选包、校验、源码构建及首次运行步骤。
@@ -107,7 +107,7 @@ parameter-shift 和有限差分沿用前向传播。启用 checkpoint 必须使�
 与 Approximate Rewind 互斥。间隔为 1 或形成单段时，工作区可能增大。
 超过预算会抛出异常。
 
-### 共享训练实验接口（仅开发版源码）
+### 共享训练实验接口（v0.0.6）
 
 共享 VJP 拒绝非零权重绝对值之比超过 2^40 的请求。中间溢出或非零因子构造 dual 时乘至零会抛出 OverflowError。严重相消仍可能损失精度。
 
@@ -153,21 +153,21 @@ flowchart LR
 
 ## Installation
 
-Install from [PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.5/) using standard CPython 3.12–3.14.
+Install from [PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.6/) using standard CPython 3.12–3.14.
 Official wheels support Linux and WSL2 x86_64 (glibc 2.28+) and macOS 15+ arm64.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.5
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.6
 ```
 
-You can also download the matching wheel from the [v0.0.5 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.5)
+You can also download the matching wheel from the [v0.0.6 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.6)
 and install it in the same virtual environment. For example, on macOS 15+
 with Apple Silicon and CPython 3.13:
 
 ```sh
-python -m pip install ./pennylane_pauliprop-0.0.5-cp313-cp313-macosx_15_0_arm64.whl
+python -m pip install ./pennylane_pauliprop-0.0.6-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
 Julia is unnecessary at runtime. The [installation guide](docs/2026-12-09_installation.md#english)
@@ -245,7 +245,7 @@ finite differences use forward propagation. Checkpointing requires Cached
 Reverse and rejects Approximate Rewind. An interval of 1 or a single segment
 can increase workspace use. Budget failures raise an exception.
 
-### Experimental shared training (source checkout only)
+### Experimental shared training (v0.0.6)
 
 Shared VJP rejects nonzero cotangent magnitude ratios above 2^40. Intermediate overflow or dual products rounding to zero from nonzero factors raise OverflowError. Ill-conditioned cancellation can still lose precision.
 
