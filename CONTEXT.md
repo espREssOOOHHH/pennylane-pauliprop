@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-12（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M0–M9 已随 v0.0.4 发布。当前设计文档版本为 `0.2.0-draft`。
+更新：2026-12-13（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M0–M9 已随 v0.0.4 发布。当前设计文档版本为 `0.2.0-draft`。
 
 ## 阶段与待验收
 
@@ -20,6 +20,7 @@
 | v0.0.4 | 已发布 | 标签指向 `89e0843`。[发布 CI](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/48797034288) 重跑通过，[TestPyPI](https://test.pypi.org/project/pennylane-pauliprop/0.0.4/)、[PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.4/) 和 [GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.4) 均可获取。 |
 | M10 | 开发与独立审计整改完成 | 本机与 WSL2 通过 T50–T54。预登记 Exact 和 Local 负载的间隔 16、32 均达标。见 [M10 ADR](docs/adr/2026-12-12_m10-checkpoint-recompute.md)。 |
 | M11 | Feature 分支完成 T55–T58 验证及审计整改 | 双线固定概率 CorrelatedXXFlip。用例、接口及基准见 [M11 ADR](docs/adr/2026-12-12_m11-correlated-xx-noise.md)。 |
+| M11.5 | a–c 初版，本机与 WSL2 已跑合成回归 | [ADR](docs/adr/2026-12-13_m11.5-product-state-shared-batch-vjp.md)。真实基线与 d 阶段待验收。 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
 
@@ -544,3 +545,44 @@ T58 拒绝非有限输出及形状不符，在独立子进程中计量各配置�
 零跳过，保留两条 Autograd `ComplexWarning`。全量 Debug、
 ASan/UBSan 和 TSan 基线各为 81 项，最终 M11 C++ 回归在三种配置均复跑。
 见 [M11 ADR 审计整改](docs/adr/2026-12-12_m11-correlated-xx-noise.md#独立审计整改)。
+
+## 2026-12-13 M11.5 开发记录
+
+M10/M11 已随 v0.0.5 发布。Actions 49066036027 发布任务成功，TestPyPI 与
+PyPI 各有七个文件，SHA-256 一致。开发基线 develop@a85ab03，以下测试针对
+feature/20261213-product-state 未提交工作区，不改变开发包版本。
+
+- T59–T60 见 cpp/tests/test_gradient.cpp 与 tests/test_product_state.py。
+  新增 product_prefix，覆盖门序、BasisState、多 limb、结构零及 checkpoint。
+- T61–T63 见 tests/test_product_state.py。共享前向、加权 VJP 从缺少接口的失败
+  测试起步，覆盖 B=1/2/8/16/32/64、跨 limb、噪声、同变量多槽位差分、
+  线程一致性、失败重试与嵌套训练输入拒绝。
+- macOS arm64，Homebrew LLVM 23.1.6、Python 3.13、PennyLane 0.45.1。
+  uv sync --inexact --locked --group dev --reinstall-package pennylane-pauliprop
+  后 pytest -q 1087 通过，2 条既有 ComplexWarning。Ruff、变更文件 clang-format、
+  bindings 与 test_gradient 的 clang-tidy 通过。scripts/check-core.sh core-test
+  core-test-sanitized 普通及 ASan/UBSan 各 82 通过。
+- WSL2 x86_64，Clang 18、Python 3.12.3。缺 clang-scan-deps，关闭 CMake
+  C++ module scanning 后离线 pip 构建 wheel 至单独 target，复用测试依赖。
+  核实包导入路径后 python -m pytest -q 1087 通过，同样 2 条警告。
+- benchmarks/m11_5/probe.py 的 10 线编码压力算例，峰值 1024 → 2 项，
+  macOS PMR 387072 → 688 B，WSL2 364704 → 856 B。PMR 不含线路 IR 和输出。
+  benchmarks/m11_5/training.py 的合成训练，前向和反向各 48 次传播，
+  VJP 重放 1152 步，MSE 1.2079364456302366。对照逐样本 Exact，
+  最大梯度绝对误差 macOS 1.48e-17 以内，WSL2 1.06e-17 以内，一步 SGD 一致。
+- M11.5-0、T64–T65 未验收。用户报告单样本 667888 项、217.6 MiB、
+  100 万梯度项曾触限并临时提高至 1200 万。未取得真实脚本和数据，尚无法
+  逐门归因，默认预算不变。待补真实训练与配对计时、更多资源临界和 worker
+  失败、GIL、TSan、远端质量门禁及正式发行环境验证。合成检查不代表性能达标。
+
+## 2026-12-13 M11.5 审计整改
+
+被测功能提交 bb7beaa041ad4e348eba56f69a2516c2ebf38a16b59ec4cb04e29fc33e5c9951。M115-01 至 03 采用显式动态范围限制和加权收缩，
+04 修复变换重建 tape 时固定前缀被标为训练槽位，05、07、08 补测
+tests/test_shared_review.py、tests/test_m5_runtime.py 及 scripts/check-wheel.py。
+macOS 和 WSL2 pytest -q 各 1111 通过，两个既有警告。WSL2 Clang 18
+开发 wheel SHA256 为 1af66fb0b0c6ea2070ce9de34687ecb7503c30c1b8598c1694cd99b900df1443。
+本机 scripts/check-core.sh core-test core-test-sanitized core-test-tsan 各 82 通过。
+TSan 仅覆盖核心，绑定并发另经 Python GIL 和 worker 测试。Ruff、变更 C++
+的 clang-format 18 和本机 clang-tidy 通过。M115-06、09 的真实训练和
+新平台性能证据尚缺，保留实验状态。历史 M11 采样不作本版本性能依据。
