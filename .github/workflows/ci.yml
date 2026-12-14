@@ -107,3 +107,31 @@ jobs:
           escaped = tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print("::error title=Sanitizer log tail::" + escaped)
           PYLOG
+
+  torch-wheel:
+    name: CPU Torch wheel integration (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Build and verify the base wheel without Torch
+        run: |
+          python -m pip wheel --no-deps . -w "$RUNNER_TEMP/wheels"
+          python -m venv "$RUNNER_TEMP/smoke"
+          source "$RUNNER_TEMP/smoke/bin/activate"
+          python -m pip install "$RUNNER_TEMP"/wheels/*.whl pytest
+          python -c "import importlib.util; assert importlib.util.find_spec('torch') is None"
+          python scripts/check-wheel.py
+      - name: Exercise the installed bridge with no skips
+        run: |
+          source "$RUNNER_TEMP/smoke/bin/activate"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1+cpu
+          python -m pytest -q tests/test_shared_torch.py --junitxml="$RUNNER_TEMP/torch.xml"
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          tests = ET.parse(os.environ["RUNNER_TEMP"] + "/torch.xml").findall(".//testcase")
+          assert tests and all(t.find("skipped") is None for t in tests)
+          PY

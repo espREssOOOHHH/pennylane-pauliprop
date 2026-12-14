@@ -335,12 +335,12 @@ void replay_reverse_trace(const BasicCircuit<Word>& circuit, const PropagationOp
     }
 }
 
-template <typename Word, typename Seed = std::nullptr_t>
+template <typename Word, typename Seed = std::nullptr_t, typename Terminal = std::nullptr_t>
 inline WorkingGradient
 cached_reverse(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> observable,
                std::span<const std::size_t> slots, const PropagationOptions& options,
                const GradientOptions& gradient, std::pmr::memory_resource* memory,
-               Seed seed = nullptr) {
+               Seed seed = nullptr, Terminal terminal = nullptr) {
     using namespace propagation_detail;
     WorkingGradient result{0.0, std::pmr::vector<Scalar>(slots.size(), memory), {}, false};
     std::pmr::vector<Term<Word>> terms{memory};
@@ -360,6 +360,9 @@ cached_reverse(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> ob
         }
         const auto count =
             build_reverse_trace(circuit, options, gradient, state, stored, result, memory);
+        if constexpr (!std::is_same_v<Terminal, std::nullptr_t>) {
+            terminal(std::span<const Term<Word>>{terms});
+        }
         if constexpr (std::is_same_v<Seed, std::nullptr_t>) {
             result.expectation = overlap<Word>(terms, circuit.initial_state);
         }

@@ -20,20 +20,20 @@ flowchart LR
 
 ## 安装
 
-使用标准 CPython 3.12–3.14 从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.6/) 安装。
+使用标准 CPython 3.12–3.14 从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.7/) 安装。
 官方 wheel 支持 Linux 和 WSL2 x86_64（glibc 2.28+）及 macOS 15+ arm64。
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.6
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.7
 ```
 
-也可以从 [v0.0.6 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.6) 下载匹配的 wheel，
+也可以从 [v0.0.7 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.7) 下载匹配的 wheel，
 在同一虚拟环境中安装。以下以 macOS 15+、Apple Silicon 和 CPython 3.13 为例。
 
 ```sh
-python -m pip install ./pennylane_pauliprop-0.0.6-cp313-cp313-macosx_15_0_arm64.whl
+python -m pip install ./pennylane_pauliprop-0.0.7-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
 设备运行无需 Julia。[安装教程](docs/2026-12-09_installation.md)包含选包、校验、源码构建及首次运行步骤。
@@ -107,7 +107,7 @@ parameter-shift 和有限差分沿用前向传播。启用 checkpoint 必须使�
 与 Approximate Rewind 互斥。间隔为 1 或形成单段时，工作区可能增大。
 超过预算会抛出异常。
 
-### 共享训练实验接口（v0.0.6）
+### 共享训练实验接口（v0.0.7）
 
 共享 VJP 拒绝非零权重绝对值之比超过 2^40 的请求。中间溢出或非零因子构造 dual 时乘至零会抛出 OverflowError。严重相消仍可能损失精度。
 
@@ -124,6 +124,28 @@ suffix = qml.tape.QuantumScript([qml.RY(0.3, 0)], [qml.expval(qml.Z(0))], traina
 angles = [[0.1], [0.2]]
 values = dev.shared_forward(suffix, angles)
 gradient = dev.shared_vjp(suffix, angles, [[0.5], [0.5]])
+```
+
+### 输入梯度与 PyTorch（实验接口）
+
+接上例，输入梯度保留 [样本数, 线数] 形状。联合 VJP 每个测量只做一次初始传播，
+同时返回输入梯度与按样本求和的物理槽位梯度。数值接口接收固定数组。
+一阶自动微分需单独安装 Torch，使用 CPU float64 张量。原生后缀模板使用数值占位，
+不允许广播。重复或缩放参数请在 Torch 图内按模板训练槽位顺序构造。
+普通 QNode 广播仍展开为独立 tape。桥接保存输入角和绑定模板的快照。请勿原地修改已保存的张量。
+上游权重跨度检查无法保证严重相消时的相对精度。
+
+```python
+dx = dev.shared_input_vjp(suffix, angles, [[0.5], [0.5]])
+dx, dw = dev.shared_vjp(suffix, angles, [[0.5], [0.5]], return_input_grad=True)
+
+import torch
+from pennylane_pauliprop.torch import differentiable_shared
+
+x = torch.tensor(angles, dtype=torch.float64, requires_grad=True)
+w = torch.tensor([0.3], dtype=torch.float64, requires_grad=True)
+y = differentiable_shared(dev, suffix, x, w)
+y.mean().backward()
 ```
 
 ## 软件栈与参考资料
@@ -153,21 +175,21 @@ flowchart LR
 
 ## Installation
 
-Install from [PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.6/) using standard CPython 3.12–3.14.
+Install from [PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.7/) using standard CPython 3.12–3.14.
 Official wheels support Linux and WSL2 x86_64 (glibc 2.28+) and macOS 15+ arm64.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.6
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.7
 ```
 
-You can also download the matching wheel from the [v0.0.6 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.6)
+You can also download the matching wheel from the [v0.0.7 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.7)
 and install it in the same virtual environment. For example, on macOS 15+
 with Apple Silicon and CPython 3.13:
 
 ```sh
-python -m pip install ./pennylane_pauliprop-0.0.6-cp313-cp313-macosx_15_0_arm64.whl
+python -m pip install ./pennylane_pauliprop-0.0.7-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
 Julia is unnecessary at runtime. The [installation guide](docs/2026-12-09_installation.md#english)
@@ -245,7 +267,7 @@ finite differences use forward propagation. Checkpointing requires Cached
 Reverse and rejects Approximate Rewind. An interval of 1 or a single segment
 can increase workspace use. Budget failures raise an exception.
 
-### Experimental shared training (v0.0.6)
+### Experimental shared training (v0.0.7)
 
 Shared VJP rejects nonzero cotangent magnitude ratios above 2^40. Intermediate overflow or dual products rounding to zero from nonzero factors raise OverflowError. Ill-conditioned cancellation can still lose precision.
 
@@ -264,6 +286,31 @@ suffix = qml.tape.QuantumScript([qml.RY(0.3, 0)], [qml.expval(qml.Z(0))], traina
 angles = [[0.1], [0.2]]
 values = dev.shared_forward(suffix, angles)
 gradient = dev.shared_vjp(suffix, angles, [[0.5], [0.5]])
+```
+
+### Input derivatives and PyTorch (experimental)
+
+Continue the example above. Input gradients keep shape [batch, wires]. Joint
+VJP returns these gradients and the summed physical slot gradients in one sweep
+per expectation. Numeric calls take fixed arrays. For first-order autograd,
+install Torch separately and pass CPU float64 tensors. Construct tied slots
+with Torch operations in template trainable parameter order. Use numeric
+placeholders in an unbroadcast native suffix. Ordinary QNode broadcasting
+still expands into independent tapes. The bridge snapshots angle values and the bound
+template for backward. Avoid in-place changes to saved tensors. The cotangent
+range check cannot bound relative error under severe cancellation.
+
+```python
+dx = dev.shared_input_vjp(suffix, angles, [[0.5], [0.5]])
+dx, dw = dev.shared_vjp(suffix, angles, [[0.5], [0.5]], return_input_grad=True)
+
+import torch
+from pennylane_pauliprop.torch import differentiable_shared
+
+x = torch.tensor(angles, dtype=torch.float64, requires_grad=True)
+w = torch.tensor([0.3], dtype=torch.float64, requires_grad=True)
+y = differentiable_shared(dev, suffix, x, w)
+y.mean().backward()
 ```
 
 ## Software stack and references
