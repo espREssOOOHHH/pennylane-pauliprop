@@ -397,6 +397,8 @@ inline Scalar product_overlap(const Word& word, std::span<const std::array<Scala
     if (local.size() != word.num_wires()) {
         throw std::invalid_argument("Product width mismatch");
     }
+    // A later exact zero (including Y in another limb) annihilates the seed.
+    bool underflow = false;
     Scalar value = scale;
     for (std::size_t i = 0; i < Word::limb_count; ++i) {
         const auto axis_x = word.x_masks()[i];
@@ -407,12 +409,18 @@ inline Scalar product_overlap(const Word& word, std::span<const std::array<Scala
         for (auto mask = axis_x | axis_z; mask != 0; mask &= mask - 1) {
             const auto bit = static_cast<std::size_t>(std::countr_zero(mask));
             const auto factor = local[(i * 64) + bit][(axis_z >> bit) & 1U];
+            if (factor == 0.0) {
+                return 0;
+            }
             const auto next = value * factor;
-            if (dual && next == 0.0 && value != 0.0 && factor != 0.0) {
-                throw std::overflow_error("Product dual underflow");
+            if (dual && next == 0.0 && value != 0.0) {
+                underflow = true;
             }
             value = next;
         }
+    }
+    if (underflow) {
+        throw std::overflow_error("Product dual underflow");
     }
     return value;
 }

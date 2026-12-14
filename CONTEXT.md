@@ -1,6 +1,6 @@
 # 当前进度
 
-更新：2026-12-13（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M0–M9 已随 v0.0.4 发布。当前设计文档版本为 `0.2.0-draft`。
+更新：2026-12-14（Asia/Shanghai）。唯一设计契约：[SDS](docs/SDS.md)；开发规则：[AGENTS](AGENTS.md)。M0–M11 已发布，v0.0.6 提供 M11.5 实验接口。当前设计文档版本为 `0.2.0-draft`。
 
 ## 阶段与待验收
 
@@ -21,6 +21,7 @@
 | M10 | 开发与独立审计整改完成 | 本机与 WSL2 通过 T50–T54。预登记 Exact 和 Local 负载的间隔 16、32 均达标。见 [M10 ADR](docs/adr/2026-12-12_m10-checkpoint-recompute.md)。 |
 | M11 | Feature 分支完成 T55–T58 验证及审计整改 | 双线固定概率 CorrelatedXXFlip。用例、接口及基准见 [M11 ADR](docs/adr/2026-12-12_m11-correlated-xx-noise.md)。 |
 | M11.5 | a–c 初版，本机与 WSL2 已跑合成回归 | [ADR](docs/adr/2026-12-13_m11.5-product-state-shared-batch-vjp.md)。真实基线与 d 阶段待验收。 |
+| M12 | a/b/c 实验实现，e 已跑本地双平台 | [ADR](docs/adr/2026-12-13_m12-native-input-vjp.md)，[真实训练配对](benchmarks/m12/README.md)。T71 延期，T72 性能未达全目标，T73 feature CI 已通过。 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
 
@@ -586,3 +587,61 @@ macOS 和 WSL2 pytest -q 各 1111 通过，两个既有警告。WSL2 Clang 18
 TSan 仅覆盖核心，绑定并发另经 Python GIL 和 worker 测试。Ruff、变更 C++
 的 clang-format 18 和本机 clang-tidy 通过。M115-06、09 的真实训练和
 新平台性能证据尚缺，保留实验状态。历史 M11 采样不作本版本性能依据。
+
+## 2026-12-14 M12 — 输入与联合 VJP
+
+基线 develop@ffaeec597b133a7b9f367a2836d4de7daeefb3c349d9eab1049c8ee03fd41ca7，
+feature/20261213-m12-input-vjp 未提交工作区。沿用开发版本 0.0.4。
+v0.0.6 的 Actions 49126210406 正式 PyPI 与 GitHub Release 已成功。
+
+- T66–T69 见 tests/test_shared_input_vjp.py、tests/test_m5_runtime.py、
+  cpp/tests/test_gradient.cpp。特征导数以 X'=Z、Z'=-X 实现。仅输入梯度不建 trace，
+  联合梯度在现有 Cached Reverse 的终端收缩一次。覆盖零因子、极值、跨 limb、
+  有噪密度矩阵差分、PMR 边界、异常重试、线程一致性、GIL 与 checkpoint。
+- T70 见 tests/test_shared_torch.py。可选 torch 模块支持 CPU FP64 一阶，
+  包含冻结分支、重复槽位、同源链式梯度、版本检查、非连续输入和 AdamW。
+- T71 未启用。普通 QNode 仍使用 broadcast_expand，未证明自动识别共享条件。
+- T72 见 benchmarks/m12。真实 q4multi Butterfly-A 与 CH-SIMS v2，
+  B=1/8/32，线程 1/4，K=None/16。两平台各 12 对均通过数值检查。
+  最大绝对误差为 dx 3.47e-18、全部参数梯度 1.74e-17、更新值 5.02e-13，
+  输出、loss 和物理槽位梯度差均为零。未达到普遍的 5× 输入、2× 反向、
+  1.5× 整步候选目标。不据此关闭 T64/T65，也不改变 q4multi 默认训练路径。
+- T73 本机 macOS arm64 LLVM 23.1.6、Python 3.13.18、Torch 2.15，
+  source scripts/dev-env.sh 后 scripts/check.sh 通过，pytest 1148 通过，
+  两条既有 ComplexWarning。scripts/check-core.sh core-test core-test-sanitized
+  core-test-tsan 各 83 通过。TSan 仅覆盖核心。另对新增基准执行 Ruff，
+  对变更 C++ 执行 clang-format 18。uv build 从 sdist 构建的隔离 wheel 在
+  无 Torch 时通过 scripts/check-wheel.py，装 Torch 后 M12 专项 35 通过。
+  WSL2 Clang 18、Python 3.12.3 本地 Release wheel 独立 target 加现有测试依赖，
+  pytest 1148 通过、两条既有警告。尚未运行远端 CI 和正式发行矩阵。
+
+### 2026-12-14 审查前复验
+
+T69 新增并行联合收缩溢出后同 Device 重试及计数检查。T70 新增 retain_graph
+两次反向、更新后重新绑定与解析梯度对照。仅追加测试，沿用上方构建。
+macOS、WSL2 分别运行 pytest -q，均 1150 通过、2 条既有警告。
+
+### M12 审查修订与集成范围（2026-12-14）
+
+基线 ffaeec597b133a7b9f367a2836d4de7daeefb3c349d9eab1049c8ee03fd41ca7，
+feature/20261213-m12-input-vjp 提交前工作区，开发元数据仍为 0.0.4。
+
+- T66–69 修正跨 limb 严格零被提前报下溢。新增 128/256 位边界、负次正规数、
+  等幅病态相消、512 线 B32 含噪多线程对照、terminal scratch 和 replay PMR
+  失败重试。见 tests/test_shared_input_vjp.py 与 cpp/tests/test_gradient.cpp。
+- T70 复现 NumPy 别名改变梯度后加入输入值快照。tests/test_shared_torch.py
+  覆盖固定双线通道、非连续物理槽位、模板修改、空槽与冻结推理等 10 例。
+  CI 新增 Linux 独立无 Torch wheel 冒烟及 CPU Torch 2.9.1 无跳过检查。
+- T72 见 benchmarks/m12/README.md 与 tests/test_m12_report.py。历史矩阵仅供复核。
+  本机复测 B32 full 单线程整步 1.043×。T64/T65/T72 保持开放，T71 延期。
+- T73 macOS arm64 Clang 23.1.6 CPython 3.13.18 和 WSL2 x86_64 Clang 18.1.3
+  CPython 3.12.3，PennyLane 0.45.1、Torch 2.15.0、JAX 0.7.1。重建后
+  pytest -q 两端均 1173 passed，0 skipped，2 条已有 ComplexWarning。
+  本机 ./scripts/check.sh 通过，基础环境 1140 passed、33 个可选依赖跳过，
+  独立 wheel 无 Torch 运行 scripts/check-wheel.py 后安装 Torch/JAX 再跑全量。
+  ./scripts/check-core.sh 普通、ASan/UBSan、TSan 各 85 通过。WSL2 独立 pip
+  --target 构建，CMAKE_CXX_SCAN_FOR_MODULES=OFF，core-test、core-test-sanitized
+  逐项 configure/build/ctest 各 85 通过。sanitizer 范围仅 C++ 核心。
+  Feature 8f28d12a02ea3b7fd05ccd354bac0ed1ecf97d0df9a0ced6a5b3e0401b42a43f
+  [GitHub Actions 49228739586](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/49228739586)
+  已通过 Linux/macOS quality、Linux ASan/UBSan 与 CPU Torch wheel 集成检查。

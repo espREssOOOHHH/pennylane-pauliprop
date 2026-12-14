@@ -118,6 +118,14 @@ def main():
         assert math.isclose(values[row, 0], 0.5 * math.cos(theta), abs_tol=1e-12)
     grad = shared.shared_vjp(suffix, data, [[1.0], [-1.0]])
     assert math.isclose(grad[0], 0.5 * (math.sin(0.6) - math.sin(0.4)), abs_tol=1e-12)
+    dx, dw = shared.shared_vjp(suffix, data, [[1.0], [-1.0]], return_input_grad=True)
+    solo = shared.shared_input_vjp(suffix, data, [[1.0], [-1.0]])
+    assert dx.shape == solo.shape == (2, 2)
+    assert math.isclose(dw[0], grad[0], abs_tol=1e-12)
+    for result in (dx, solo):
+        assert math.isclose(result[0, 0], -0.5 * math.sin(0.4), abs_tol=1e-12)
+        assert math.isclose(result[1, 0], 0.5 * math.sin(0.6), abs_tol=1e-12)
+        assert result[0, 1] == result[1, 1] == 0.0
     folded = qml.device("pauliprop.cpu", wires=1, product_prefix=2)
     tape = qml.tape.QuantumScript(
         [qml.H(0), qml.RY(0.2, 0)], [qml.expval(qml.Z(0))], trainable_params=[]
