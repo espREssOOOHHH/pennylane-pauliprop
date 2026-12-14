@@ -6,8 +6,8 @@
 |---|---|
 | 文档编号 | PP-SDS-001 |
 | 版本 | 0.2.0-draft |
-| 日期 | 2026-12-13 |
-| 本轮软件发布目标 | v0.0.4（M0–M9） |
+| 日期 | 2026-12-14 |
+| 发布基线 | v0.0.6（M13 不指定新版本） |
 | 项目暂定名 | `pennylane-pauliprop` |
 | C++ 核心库 | `libpauliprop` |
 | Device 名称 | `pauliprop.cpu` |
@@ -59,6 +59,10 @@
 | FR-16c | 可选 PyTorch CPU FP64 一阶可微桥接及经典链式法则 | P1，M12 必做 | T70 |
 | FR-16d | 合法乘积态 broadcast 的自动 Shared Dispatch | P1，条件立项 | T71（启用时） |
 | FR-16e | 真实融合模型训练、配对性能、完整回归与隔离 wheel | P1，M12 必做 | T72–T73 |
+| FR-17a | 32Q 原生 VJP 验证、热点归因与复用决策 | P0，M13-0 必做 | T74 |
+| FR-17b | 单次前向的显式共享训练上下文 | P1，M13a 条件启用 | T75–T77 |
+| FR-17c | Torch 显式选择复用，保持已有计算图语义 | P1，M13b 依赖 M13a | T75–T77 |
+| FR-17d | 严格不相交分区的因子化传播可行性 | P2，M13-R 仅研究 | §14 独立研究记录 |
 
 FR-13 与 FR-14 保留为父级追踪 ID，现有 T01–T44 的编号和验收含义沿用。
 v0.0.2 必须通过 T01–T44。M9 及后续扩展独立推进，默认 FP64、单线程、无损，
@@ -441,6 +445,19 @@ R[N] = 1; R[i] = f_i R[i+1]
 
 权重梯度按 §7.6 在结构支撑上初始化，输入梯度只收缩终端 primal。沿用非零权重跨度限制。dx 使用分离指数的乘积，最终不可表示的非零贡献显式报错。
 
+### M13 共享训练上下文的梯度不变量
+
+仅限 FP64 Exact、乘积态输入和 Cached Reverse。FR-16 的数学定义、缩放乘积、
+零因子、动态范围和病态相消约束不变。复用仅改变存储与重算时机。每个原生
+expectation 独立建立 ReverseState，保存 terminal primal、完整结构支持及必要的
+trace 或 checkpoint。dx 只收缩 primal，dw 在反向收到 cotangent 后对完整支持
+初始化 dual，保留零系数可导项。仅保存非零终端项不能替代权重路径。
+
+M 个测量默认前向、联合反向各执行 M 次初始传播。显式训练上下文在前向完成 M 次
+初始传播及建轨，消费时独立初始传播为 0。完整 trace 无重放，checkpoint 按有效门
+实际重放，保留原门索引、no-op、零角和零概率语义。禁止跨测量合并、提前构造
+加权 dual 或跳过零 cotangent 的验证与计数。按既有样本、测量顺序确定性归约。
+
 ## 8. PennyLane Device 适配层
 
 ### 8.1 Python 公共 API
@@ -623,10 +640,25 @@ shared_vjp(shared_circuit, product_states, observables, cotangents, slots) -> [P
 可选 differentiable_shared(device, suffix_template, angles, slots, *, hadamard=False)
 提供 CPU torch.float64 一阶桥接。slots[P] 按已分解模板的 trainable_params 排列，
 调用者在图内构造重复、缩放、取负槽位。保存输入版本和绑定快照，按需选择三种
-反向模式。非连续张量保持逻辑顺序。无跨调用缓存。
+反向模式。非连续张量保持逻辑顺序。默认无跨调用缓存，显式复用仅按 §8.8 条件启用。
 每次调用复制角度值，前后向共享该快照，避免外部 NumPy 别名改变反向求值点。
 保留原始角度和槽位的 Torch 版本检查。dual 乘积发现后续严格零或跨 limb 的 Y 时返回零，
 没有零因子时仍拒绝非零乘积下溢。即使非零 cotangent 等幅，特征尺度与跨测量相消也可能导致有效位丢失。
+
+### 8.8 M13 显式复用草案（T74 后评审，未开放）
+
+默认 shared_forward 返回 values，shared_input_vjp 返回 dx，shared_vjp 返回 dw，
+return_input_grad=True 返回 (dx, dw)。保留全部原签名、形状与默认成本。
+候选调用 `values, ctx = dev.shared_forward(suffix, angles, return_context=True)`
+和 `dx, dw = dev.shared_backward(ctx, cotangents)` 仅描述显式联合训练。
+不接受替换 suffix 或 angles，不允许跨 Device 消费，数值接口不自动接入计算图。
+超预算显式失败，不得静默切换算法。
+
+Torch 默认继续使用 M12。条件启用后保留角度快照、Tensor 版本检查、非连续布局、
+共享/缩放/取负/复合 slots 的经典链式法则。首次反向消费后，retain_graph 的合法
+后续 VJP 必须从不可变快照按 M12 重算并单独计数，不能以此掩盖资源异常。
+无法保证该语义时仅提供数值路径。冻结分支、空 slots 和 no_grad 不额外建无用
+权重 trace，未执行反向的图也必须释放资源。只支持 CPU FP64 一阶。
 
 ## 9. Python/C++ 边界、并行和资源
 
@@ -686,6 +718,26 @@ M12 Tracker 按下表计量。
 | `shared_batch_used` / `shared_batch_fallback_reason` | 仅自动 dispatch 立项时记录；原因不含用户数据 |
 
 普通 Device 的 executions/derivatives/batch 等框架逻辑计数不擅自重定义。对失败计数、历史字段是否存在及批次记录顺序沿用已有规则并测试；不得用 executions 减少替代真实 native 工作量证据。
+
+### M13 生命周期与跨阶段预算（条件契约）
+
+上下文为不可复制、可移动的不透明句柄，持有地址稳定且最后析构的 native resource。
+独立拥有门、参数、物理槽、测量、wire 顺序、噪声、角度、H 标志、配置和精度快照。
+禁止悬挂调用栈或临时 PMR 的借用、隐式 allocator 复制、无预算深拷贝及全局缓存。
+
+- ready → in-use → consumed。消费前检查归属、形状、有限性和动态范围，非法权重
+  保持 ready。拒绝重复、关闭后或并发消费。中途资源或 worker 失败进入 invalid，
+  释放状态后可重新 forward。显式 close 或析构释放，不与执行中的消费竞争释放。
+- 独立上下文可并发。释放 GIL 前完成转换和所有权建立，worker 不访问 Python。
+  异常先 join，再按测量顺序报告首错，不返回部分结果或成功统计。
+- 每个上下文的 max_workspace_bytes 统一计入所有测量的保留状态及实时 scratch，
+  包含建轨、空闲、重放、dual 和 worker。沿用原有最终输出与不可变输入排除范围，
+  不把缓存当输出或移到普通堆。max_gradient_terms 仍按每测量计量。
+  不默认构造 B×K 或 B×M×K×N 矩阵。多张图的总内存可累积，另测 RSS。
+- Tracker 分阶段报告 native_propagations、recomputed_steps、context_reused、
+  peak_workspace_bytes，初始 pauli_stats 只记一次。retained_context_bytes 为前向
+  返回且无 scratch 时的保留值，context_lifetime_peak_bytes 为全生命周期实时峰值，
+  不相加阶段峰值。逻辑 executions 与实际传播分别计数。
 
 ## 10. 仓库与构建组织
 
@@ -827,6 +879,10 @@ M9 至 M11 的噪声与 checkpoint 验收如下。
 | T71 | 条件立项：PennyLane broadcast fast path、原始 tape eligibility、框架 shape、经典链式求导、合法 fallback、非法请求拒绝。真实 QNode 与 `qml.execute` 测试；B=4 用户最小例及多测量例证明确实共享；若延期明确标记，不宣称通过 |
 | T72 | 真实训练与配对性能：用户 Butterfly/融合电路与真实输入，固定参数、样本、loss、优化器、线程、预算、checkpoint。输入 shift=0、joint 初始传播=M、误差门槛通过；原始逐例采样、统计和实际训练步骤达到预登记目标 |
 | T73 | T01–T65 完整回归、M12 已立项验收、Linux/macOS quality、sanitizer、隔离 wheel；旧 API 与可选依赖安装。最终 SHA/环境/skip 原因/日志，新增 wheel smoke；无新阻塞问题，不将本地 WSL2 wheel 等同正式 manylinux 或 Windows 验收 |
+| T74 | 必做。按 §12 双平台真实 32Q B32/B96 对照、同 wheel 消融、分项与整步归因、内存及实施决策。补充 T72，不自动关闭旧项 |
+| T75 | 条件。dense 与 M12 无缓存对照 values/dx/dw，H/RY、零因子、结构零、固定噪声、跨 limb、空/共享 slots；checkpoint=None/1/16/大于有效门数，验证初始传播 M/0 与独立 replay |
+| T76 | 条件。全测量 retained+scratch 临界预算，构建/terminal/replay/worker 失败与重建、关闭/丢弃/并发消费、1/2/4/8 线程、GIL、ASan/UBSan 和适用 TSan。Torch 启用时覆盖重复反向、冻结、别名、非连续输入、链式法则、sum/mean、AdamW、高阶拒绝及多图 |
+| T77 | 条件。双平台 32Q 总量子层成本、16Q 回归、T01–T73 已启用项、旧 API、远端 CI 和隔离 wheel；未达门槛不交付复用功能 |
 
 小规模良态 oracle 建议起始容差 `atol=1e-12, rtol=1e-10`，梯度有限差分使用独立 h sweep 并按参考误差设定容差。真实 workload 在 profiling 后预登记 max absolute error、relative L2（零向量单独处理）和梯度方向误差；不得事后为通过而放宽。
 
@@ -914,6 +970,37 @@ macOS arm64 与 WSL2/Linux x86_64 做本地开发与受控性能复验；GitHub 
 
 真实脚本/数据尚未取得时，仅可完成合成正确性及预研；明确 T72 待验收，不将 B32 合成数据或 62.8× 历史报告代替真实结果。M11.5 尚未关闭的 T64/T65 应另行保留。
 
+### M13-0 配对与条件门槛
+
+固定真实样本、线路、测量、参数和物理槽映射、loss reduction、优化器及预算。
+macOS arm64、WSL2 x86_64 各自同机 Release 配对。16Q 回归、32Q 主测，
+B=1/32/96，线程 1/4，checkpoint=None 和预登记的适用间隔（候选 16）。
+每例至少预热 2 次、正式 7 次，独立进程或受控交错，保留原始样本、median/MAD
+与失败点（超预算、OOM、超时）。不同电路独立比较。
+
+| 路径 | 用途 |
+|---|---|
+| A | 正式 v0.0.6 批量 Shift 输入梯度与 Shared Weight VJP，历史对照 |
+| B | 同一 M12 Release wheel 分开调用 input-only 与 weight-only，供消融 |
+| C | 同一 wheel 的 forward + joint backward，数值复用基线 |
+| D | 同一 wheel 的 differentiable_shared 真实训练，保留 encoder 图和物理槽映射 |
+| E | 条件 PoC，仅与对应 C/D 比较，计入创建、消费和释放 |
+
+归档提交或源码摘要、wheel SHA-256、实际导入路径与版本、编译器及 flags、硬件、
+内存、线程和 WSL2 限制、数据/模型/脚本指纹、调用路径和完整配置。先校验身份、
+样本完整性、有限性与 M12 逐元素容差，核对 values、loss、dx/dw、经典梯度和更新。
+
+分开无插桩计时与诊断。逐测量记录初始传播、支持更新、trace/边界保存、输入收缩、
+dual seed、反向/重放、转换和调度。记录 B/N/M/P、有效门、逐门项数和 Pauli weight
+分布，区分峰值项、终端非零项与结构支持。记录传播、重放、PMR、RSS。整步嵌套
+剖析 encoder、融合、量子前后向、loss 与优化器，不用独立中位数相减归因。
+
+先估计可消除的重复工作和跨测量保留成本，再决定是否试做 E。候选门槛须在测量前
+登记。相同线程、预算和精度下，真实 32Q B32/B96 至少一个预选代表负载的总量子层
+时间下降 ≥15%，另一个退化 ≤5%（结合 MAD），实时 native PMR 峰值 ≤基线 1.5 倍
+且不超过硬预算。报告完整 step、无反向丢弃与多图 RSS。替代门槛须在编码前获批，
+保留原始结果，不沿用 16Q 整步目标推断 32Q 收益。
+
 ## 13. 实施里程碑与 Definition of Done
 
 | 里程碑 | 产物 | 退出标准 | 粗略单人工作量 |
@@ -933,6 +1020,7 @@ macOS arm64 与 WSL2/Linux x86_64 做本地开发与受控性能复验；GitHub 
 | M11 | 纠缠层后的固定双线相关 XX 翻转 | T55–T58，既有能力全回归 | Bell 奇偶校验与独立 Kraus oracle |
 | M11.5 | Product-State Encoding & Shared Batch VJP | T59–T65 | 真实训练与双平台配对证据 |
 | M12 | 原生 input/joint VJP 与 Torch | T66–T73，T71 条件启用 | 真实训练及回归 |
+| M13 | 32Q 验证与共享执行复用决策 | T74 必做，T75–T77 条件启用 | §13.8 |
 
 估计约 3–5 个月量级，取决于并行内核与原生梯度验证；不是承诺排期。M1/M2 可以先将 C++ 作为独立库开发；M3 接口冻结后，M4a/M4b 可在相同传播原语上独立推进。
 
@@ -1061,6 +1149,16 @@ tag 工作流从同一 sdist 构建并验证正式 wheel，每次构建归档一
 - macOS 和 WSL2 开发证据、GitHub 托管 CI 门禁、正式 wheel 及 Windows 原生可行性按现行 SDS 分工。Torch 为可选依赖，至少在真实集成环境完整跑 Torch 测试；缺失可选依赖的 skip 不能作为该能力通过的证据。
 - 发布线与开发线分离，更新双语 README、支持表与 wheel smoke；不在本 ADR 指定 tag、PyPI 上传或提前声明支持。
 
+### 13.8 M13 [共享计算上下文与结构化传播预研](adr/2026-12-14_m13-shared-execution-reuse.md)
+
+1. M13-0 必做。确认 M12 整改与 CI、冻结真实 32Q 输入和产物，完成 T74。
+   记录实施或停止的依据。真实证据不支持复用时可凭完整验证与决策结束 M13。
+2. M13a 条件启用。对比无缓存、仅终端消融、完整 trace 和 checkpoint。
+   先做最小数值 PoC，通过 T75–T77 后才可交付。仅终端方案不扩展公共 API。
+3. M13b 依赖 M13a。仅在满足 §8.8 和框架回归时提供显式 Torch 复用。
+4. M13-R 独立限时研究，可单独停止。正式交付要求已启用回归、文档与 API 一致、
+   远端检查及 wheel 通过，无新增阻塞问题。旧性能目标的变更需单独批准。
+
 ## 14. 风险、待决问题与 PoC
 
 | 风险 | 影响 | 缓解与决策门槛 |
@@ -1074,6 +1172,9 @@ tag 工作流从同一 sdist 构建并验证正式 wheel，每次构建归档一
 | R7：近似下 Hamiltonian/多测量合并改变函数 | 高 | 精确模式才启用 VJP 合并优化 |
 | R8：直接移植许可与来源 | 中 | M0 检查 LICENSE、NOTICE、贡献源；保留修改声明 |
 | R9：wheel 与 OpenMP runtime 兼容 | 中 | clean environment CI；可选 OpenMP；逐平台验证 |
+| R10：窗口内 trace 变为保留全部 M 个测量 | 高 | 实测跨阶段峰值与多图 RSS，超预算拒绝 |
+| R11：快照失效或 retain_graph 重复消费 | 高 | 独立所有权、版本保护与显式重算策略，未验证不启用 Torch 复用 |
+| R12：误判因子独立性或秩快速增长 | 高 | 逐门验证分区，安全限额内精确展开或停止研究 |
 
 PoC 与正式验收按以下里程碑执行；不要求在 M0/M1 提前实现传播、Device 执行或微分层：
 
@@ -1097,6 +1198,20 @@ FP32 或混合精度由拆分系数、容器及 trace 的内存 profiling 驱动
 开放研究议题：Rewind 精确 support 的充分条件、梯度感知截断、逆向 reconstruction error 的估计、checkpoint 策略、共享 observable 传播、CPU/GPU 多字编码。均不应阻塞 MVP；实验功能必须单独标识。
 
 主要风险：实际耗时仍由共享后缀 Pauli 项数/weight trace 主导；输入收缩优化未必达到完整训练目标；高动态范围归约和乘积极值；自动广播参数来源丢失；Torch state/lifetime/经典链式映射；测量 worker 的新增 `[B,N]` 缓冲及 PMR 峰值。通过 M12-0 profiling、独立 oracle、显式 API 优先、受控有序归约及阶段门禁控制风险。若后缀传播主导，应据新证据决定下一优化，不在本里程碑顺便实现 FP32、分片或 GPU。
+
+### M13-R 研究边界
+
+建议最多两个开发日。仅独立研究脚本，先记录真实逐门分区、跨区操作、归并前后项数、
+秩、大小、有效测量与连续区间。仅当算符严格分区不相交且输入在该分区为乘积态时，
+才逐样本乘期望并按无除法乘积法则累加共享参数贡献。禁止相乘 batch 均值。
+用独立子线路和张量积测量作正例，以跨区 CNOT、旋转、CorrelatedXXFlip、重叠、
+相消及零因子作反例，对照 dense 和 flat Exact 的 values/dx/dw。Clifford 置换不保证独立。
+
+真实 32Q 预登记代表路径覆盖有意义的测量和时间比例，且量子层加速 ≥2 倍或
+PMR 减少 ≥50% 且耗时 ≤基线 1.25 倍时，方可另提生产 ADR。报告展开次数和 RSS。
+无真实门表仅记录合成 oracle。立即展开、秩膨胀、覆盖不足或成本抵消即停止。
+不改变 Device、PauliSum 或默认模型，不引入有损截断、LocalTruncated/Rewind 复用、
+通用广播、纠缠输入、数据重上传、FP32、GPU、分片或跨优化步骤缓存。
 
 ## 附录 A：一手参考资料
 
