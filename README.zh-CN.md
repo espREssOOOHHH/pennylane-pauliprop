@@ -126,6 +126,28 @@ values = dev.shared_forward(suffix, angles)
 gradient = dev.shared_vjp(suffix, angles, [[0.5], [0.5]])
 ```
 
+### 输入梯度与 PyTorch（M12 开发版）
+
+接上例，输入梯度保留 [样本数, 线数] 形状。联合 VJP 每个测量只做一次初始传播，
+同时返回输入梯度与按样本求和的物理槽位梯度。数值接口接收固定数组。
+一阶自动微分需单独安装 Torch，使用 CPU float64 张量。原生后缀模板使用数值占位，
+不允许广播。重复或缩放参数请在 Torch 图内按模板训练槽位顺序构造。
+普通 QNode 广播仍展开为独立 tape。桥接保存输入角和绑定模板的快照。请勿原地修改已保存的张量。
+上游权重跨度检查无法保证严重相消时的相对精度。
+
+```python
+dx = dev.shared_input_vjp(suffix, angles, [[0.5], [0.5]])
+dx, dw = dev.shared_vjp(suffix, angles, [[0.5], [0.5]], return_input_grad=True)
+
+import torch
+from pennylane_pauliprop.torch import differentiable_shared
+
+x = torch.tensor(angles, dtype=torch.float64, requires_grad=True)
+w = torch.tensor([0.3], dtype=torch.float64, requires_grad=True)
+y = differentiable_shared(dev, suffix, x, w)
+y.mean().backward()
+```
+
 ## 软件栈与参考资料
 
 - C++20 核心，使用 CMake 和 nanobind 构建 Python 扩展，使用 scikit-build-core 打包。

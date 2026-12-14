@@ -1,5 +1,6 @@
 #include <pauliprop/detail/ordered_workers.hpp>
 #include <pauliprop/differentiation/gradient.hpp>
+#include <pauliprop/differentiation/input_vjp.hpp>
 #include <pauliprop/propagation/propagator.hpp>
 
 #include <nanobind/nanobind.h>
@@ -460,6 +461,9 @@ void validate_weight_range(const Matrix& weights) {
 auto prepare_batch(const Matrix& angles, bool hadamard, std::pmr::memory_resource* memory) {
     const auto width = angles.front().size();
     std::pmr::vector<Local> states{memory};
+    if (width == 0 || angles.size() > states.max_size() / width) {
+        throw std::length_error("Invalid shared feature dimensions");
+    }
     states.reserve(width * angles.size());
     for (const auto& sample : angles) {
         for (const auto angle : sample) {
@@ -471,6 +475,68 @@ auto prepare_batch(const Matrix& angles, bool hadamard, std::pmr::memory_resourc
     return states;
 }
 
+enum class SharedMode : std::uint8_t { Legacy, Input, Joint };
+struct SharedRow {
+    pauliprop::gradient_detail::WorkingGradient weight;
+    std::pmr::vector<pauliprop::Scalar> input;
+};
+
+template <SharedMode Mode, typename Word>
+SharedRow
+compute_shared(const pauliprop::BasicCircuit<Word>& circuit,
+               const std::vector<NativeTerm>& measurement, const std::vector<std::size_t>& slots,
+               const std::optional<Matrix>& weights, const pauliprop::PropagationOptions& options,
+               const pauliprop::GradientOptions& gradient, std::span<const Local> states,
+               Matrix& output, std::size_t index, std::pmr::memory_resource* memory) {
+    using namespace pauliprop;
+    const auto width = circuit.num_wires;
+    const auto observable = make_terms<Word>(measurement, width, options, memory);
+    std::pmr::vector<Scalar> input{memory};
+    const auto phi = [&](const Word& word, std::size_t row, Scalar scale) {
+        return propagation_detail::product_overlap(word, states.subspan(row * width, width), scale,
+                                                   weights.has_value());
+    };
+    const auto terminal = [&](std::span<const Term<Word>> terms) {
+        if constexpr (Mode != SharedMode::Legacy) {
+            input.resize(states.size());
+            std::pmr::vector<Scalar> column{memory};
+            column.reserve(weights->size());
+            for (const auto& row : *weights) {
+                column.push_back(row[index]);
+            }
+            gradient_detail::contract_input<Word>(terms, states, input, width, column, memory);
+        }
+    };
+    if (weights && Mode != SharedMode::Input) {
+        const auto seed = [&](const Word& word) {
+            Scalar total = 0;
+            for (std::size_t row = 0; row < weights->size(); ++row) {
+                total = detail::checked_sum(total, phi(word, row, (*weights)[row][index]));
+            }
+            return total;
+        };
+        auto result = gradient_detail::cached_reverse<Word>(circuit, observable, slots, options,
+                                                            gradient, memory, seed, terminal);
+        return {std::move(result), std::move(input)};
+    }
+    auto [sum, statistics] = propagation_detail::propagate_sum<HashPauliSum<Word>, Word>(
+        circuit, observable, options, memory, 1);
+    const auto snapshot = sum.workspace_snapshot(memory);
+    if constexpr (Mode == SharedMode::Input) {
+        terminal(snapshot);
+    } else {
+        for (std::size_t row = 0; row < output.size(); ++row) {
+            Scalar value = 0;
+            for (const auto& term : snapshot) {
+                value = detail::checked_sum(value, phi(term.word, row, term.coeff));
+            }
+            output[row][index] = value;
+        }
+    }
+    return {{0., std::pmr::vector<Scalar>{memory}, statistics, false}, std::move(input)};
+}
+
+template <SharedMode Mode>
 auto shared_native(std::uint32_t width, const std::vector<NativeGate>& gates,
                    const std::vector<std::vector<NativeTerm>>& observables,
                    const std::vector<std::size_t>& slots, const Matrix& angles, bool hadamard,
@@ -492,7 +558,12 @@ auto shared_native(std::uint32_t width, const std::vector<NativeGate>& gates,
     const PropagationOptions options{threshold, weight, terms, contributions, cap};
     const GradientOptions gradient{GradientSemantics::Exact, budget, interval};
     Matrix output;
-    if (!weights) {
+    if constexpr (Mode != SharedMode::Legacy) {
+        if (!weights) {
+            throw std::invalid_argument("Missing cotangents");
+        }
+        output.resize(angles.size(), std::vector<Scalar>(width));
+    } else if (!weights) {
         output.resize(angles.size(), std::vector<Scalar>(observables.size()));
     }
     std::vector<Scalar> vjp(slots.size());
@@ -503,44 +574,19 @@ auto shared_native(std::uint32_t width, const std::vector<NativeGate>& gates,
         gradient_detail::validate_gradient(circuit, options, gradient, false);
         gradient_detail::validate_slots(circuit, slots);
         const auto states = prepare_batch(angles, hadamard, &workspace);
-        const auto phi = [&](const Word& word, std::size_t row, Scalar scale) {
-            return propagation_detail::product_overlap(
-                word, std::span<const Local>{states}.subspan(row * width, width), scale,
-                weights.has_value());
-        };
         const auto compute = [&](std::size_t index) {
-            const auto observable =
-                make_terms<Word>(observables[index], width, options, &workspace);
-            if (weights) {
-                const auto seed = [&](const Word& word) {
-                    Scalar total = 0;
-                    for (std::size_t row = 0; row < angles.size(); ++row) {
-                        total = detail::checked_sum(total, phi(word, row, (*weights)[row][index]));
-                    }
-                    return total;
-                };
-                return gradient_detail::cached_reverse<Word>(circuit, observable, slots, options,
-                                                             gradient, &workspace, seed);
-            }
-            auto [sum, statistics] = propagation_detail::propagate_sum<HashPauliSum<Word>, Word>(
-                circuit, observable, options, &workspace, 1);
-            const auto snapshot = sum.workspace_snapshot(&workspace);
-            for (std::size_t row = 0; row < angles.size(); ++row) {
-                Scalar value = 0;
-                for (const auto& term : snapshot) {
-                    value = detail::checked_sum(value, phi(term.word, row, term.coeff));
-                }
-                output[row][index] = value;
-            }
-            return gradient_detail::WorkingGradient{
-                0.,
-                std::pmr::vector<Scalar>{&workspace},
-                statistics,
-                false,
-            };
+            return compute_shared<Mode>(circuit, observables[index], slots, weights, options,
+                                        gradient, states, output, index, &workspace);
         };
         worker_detail::compute_ordered_windows(
-            observables.size(), threads, &workspace, compute, [&](std::size_t, const auto& result) {
+            observables.size(), threads, &workspace, compute,
+            [&](std::size_t, const SharedRow& row) {
+                const auto& result = row.weight;
+                for (std::size_t i = 0; i < row.input.size(); ++i) {
+                    auto& target = output[i / width][i % width];
+                    target = detail::checked_sum(target, row.input[i]);
+                }
+
                 stats.push_back(pack_stats(result.stats));
                 replay = propagation_detail::checked_count_add(replay, result.recomputed_steps);
                 for (std::size_t j = 0; j < result.gradient.size(); ++j) {
@@ -560,7 +606,12 @@ namespace nb = nanobind;
 // NOLINTBEGIN(bugprone-signed-bitwise, performance-unnecessary-value-param,
 // readability-identifier-length)
 NB_MODULE(_core, module) {
-    module.def("shared_native", &shared_native, nb::call_guard<nb::gil_scoped_release>());
+    module.def("shared_native", &shared_native<SharedMode::Legacy>,
+               nb::call_guard<nb::gil_scoped_release>());
+    module.def("shared_input_native", &shared_native<SharedMode::Input>,
+               nb::call_guard<nb::gil_scoped_release>());
+    module.def("shared_joint_native", &shared_native<SharedMode::Joint>,
+               nb::call_guard<nb::gil_scoped_release>());
     module.doc() = "C++ core bindings for PennyLane Pauli Propagation.";
     module.attr("__version__") = PAULIPROP_VERSION;
     module.def(

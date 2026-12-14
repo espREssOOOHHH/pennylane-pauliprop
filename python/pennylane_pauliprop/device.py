@@ -684,11 +684,21 @@ class PauliPropagationDevice(Device):
         """Return [batch, measurements] for one shared suffix after per-wire RY."""
         return self._shared(suffix, angles, hadamard, None)
 
-    def shared_vjp(self, suffix, angles, cotangents, *, hadamard=False):
+    def shared_input_vjp(self, suffix, angles, cotangents, *, hadamard=False):
+        """Return [B,N] input gradients without a reverse trace."""
+        if cotangents is None:
+            raise ValueError("Missing shared cotangents")
+        return self._shared(suffix, angles, hadamard, cotangents, mode="input")
+
+    def shared_vjp(self, suffix, angles, cotangents, *, hadamard=False, return_input_grad=False):
         """Sum weighted derivatives over samples, returning one entry per tape slot."""
         if cotangents is None:
             raise ValueError("Missing shared cotangents")
-        return self._shared(suffix, angles, hadamard, cotangents)
+        if type(return_input_grad) is not bool:
+            raise ValueError("return_input_grad must be boolean")
+        return self._shared(
+            suffix, angles, hadamard, cotangents, mode="joint" if return_input_grad else "legacy"
+        )
 
     @staticmethod
     def _batch_matrix(data, columns):
@@ -711,7 +721,7 @@ class PauliPropagationDevice(Device):
             raise ValueError("Expected a finite real batch matrix with matching width")
         return matrix.astype(float).tolist()
 
-    def _shared(self, suffix, angles, hadamard, cotangents):
+    def _shared(self, suffix, angles, hadamard, cotangents, *, mode="legacy"):
         if (
             self.product_prefix
             or self._lossy
@@ -732,7 +742,12 @@ class PauliPropagationDevice(Device):
         weights = None if cotangents is None else self._batch_matrix(cotangents, len(obs))
         if weights is not None and len(weights) != len(inputs):
             raise ValueError("Cotangent batch size mismatch")
-        values, grad, stats, peak, replay = _core.shared_native(
+        kernel = {
+            "legacy": _core.shared_native,
+            "input": _core.shared_input_native,
+            "joint": _core.shared_joint_native,
+        }[mode]
+        values, grad, stats, peak, replay = kernel(
             width,
             gates,
             obs,
@@ -749,9 +764,10 @@ class PauliPropagationDevice(Device):
             ),
         )
         if self.tracker.active:
-            sweeps = 0 if weights is None else len(stats)
+            sweeps = 0 if weights is None or mode == "input" else len(stats)
             self.tracker.update(
                 batch_size=len(inputs),
+                input_vjp_contractions=len(inputs) * len(stats) if mode != "legacy" else 0,
                 native_gate_count=len(gates),
                 native_propagations=len(stats),
                 reverse_sweeps=sweeps,
@@ -761,7 +777,9 @@ class PauliPropagationDevice(Device):
                 pauli_stats=tuple(dict(zip(_STAT_NAMES, row, strict=True)) for row in stats),
             )
             self.tracker.record()
-        return np.asarray(values if weights is None else grad)
+        if mode == "joint":
+            return np.asarray(values), np.asarray(grad)
+        return np.asarray(values if weights is None or mode == "input" else grad)
 
     def execute(self, circuits, execution_config=None):
         """Evaluate primal tapes from preprocessing or a direct forward-only call."""

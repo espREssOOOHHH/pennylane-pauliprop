@@ -134,6 +134,31 @@ values = dev.shared_forward(suffix, angles)
 gradient = dev.shared_vjp(suffix, angles, [[0.5], [0.5]])
 ```
 
+### Input derivatives and PyTorch (M12 development build)
+
+Continue the example above. Input gradients keep shape [batch, wires]. Joint
+VJP returns these gradients and the summed physical slot gradients in one sweep
+per expectation. Numeric calls take fixed arrays. For first-order autograd,
+install Torch separately and pass CPU float64 tensors. Construct tied slots
+with Torch operations in template trainable parameter order. Use numeric
+placeholders in an unbroadcast native suffix. Ordinary QNode broadcasting
+still expands into independent tapes. The bridge snapshots angle values and the bound
+template for backward. Avoid in-place changes to saved tensors. The cotangent
+range check cannot bound relative error under severe cancellation.
+
+```python
+dx = dev.shared_input_vjp(suffix, angles, [[0.5], [0.5]])
+dx, dw = dev.shared_vjp(suffix, angles, [[0.5], [0.5]], return_input_grad=True)
+
+import torch
+from pennylane_pauliprop.torch import differentiable_shared
+
+x = torch.tensor(angles, dtype=torch.float64, requires_grad=True)
+w = torch.tensor([0.3], dtype=torch.float64, requires_grad=True)
+y = differentiable_shared(dev, suffix, x, w)
+y.mean().backward()
+```
+
 ## Software stack and references
 
 - C++20 core, CMake and nanobind for the Python extension, and scikit-build-core for packaging.

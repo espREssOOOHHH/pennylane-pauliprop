@@ -1,5 +1,6 @@
 #include <pauliprop/detail/ordered_workers.hpp>
 #include <pauliprop/differentiation/gradient.hpp>
+#include <pauliprop/differentiation/input_vjp.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -564,4 +565,70 @@ TEST_CASE("Real product states preserve structural support at zero", "[T59][T60]
         [&](const auto& word) { return 2.0 * propagation_detail::overlap_word(word, state); });
     CHECK((shared.gradient.front() == Catch::Approx(-2.0)));
     CHECK_THROWS_AS(state.prepare(1, false, 0.0), std::invalid_argument);
+}
+
+TEST_CASE("Product partials retain a single zero and release scratch", "[T66][T69]") {
+    using namespace gradient_detail;
+    const std::array terms{Term{PropagationWord::from_string("XZ"), 1.0}};
+    const std::array<LocalState, 2> local{{{0., 1.}, {0., 1.}}};
+    const std::array weights{2.};
+    std::array<Scalar, 2> result{};
+    WorkspaceResource workspace{2 * sizeof(InputFactor)};
+    for (int repeat = 0; repeat < 2; ++repeat) {
+        result.fill(0.);
+        contract_input<PropagationWord>(terms, local, result, 2, weights, &workspace);
+        CHECK((result[0] == 2.));
+        CHECK((result[1] == 0.));
+    }
+}
+
+TEST_CASE("Joint replay releases PMR after terminal and seed", "[T69]") {
+    using namespace gradient_detail;
+    BasicCircuit<ReplayWord> circuit{1, BasisState::zero(1), {}};
+    circuit.gates.assign(64, BasicPauliRotation<ReplayWord>{ReplayWord::from_string("Y"), 0.2});
+    const std::array observable{Term{ReplayWord::from_string("Z"), 1.0}};
+    const std::array<std::size_t, 1> slots{0};
+    const std::array<LocalState, 1> local{{{0., 1.}}};
+    const std::array weights{1.};
+    std::array<Scalar, 1> partials{};
+    bool entered = false;
+    bool seeded = false;
+    const auto run = [&](WorkspaceResource& memory) {
+        entered = seeded = false;
+        partials.fill(0.);
+        return cached_reverse<ReplayWord>(
+                   circuit, observable, slots, {}, {GradientSemantics::Exact, 1000, 99}, &memory,
+                   [&](const auto& word) {
+                       seeded = true;
+                       return propagation_detail::overlap_word(word, circuit.initial_state);
+                   },
+                   [&](auto terms) {
+                       entered = true;
+                       contract_input<ReplayWord>(terms, local, partials, 1, weights, &memory);
+                   })
+            .gradient.front();
+    };
+    WorkspaceResource full;
+    const auto expected = run(full);
+    const auto peak = full.peak_bytes();
+    WorkspaceResource limited{peak - 1};
+    CHECK_THROWS_AS(run(limited), ResourceLimitError);
+    CHECK((entered && seeded));
+    circuit.gates.resize(1);
+    CHECK((run(limited) == Catch::Approx(-std::sin(0.2))));
+    CHECK((expected == Catch::Approx(-std::sin(12.8))));
+}
+
+TEST_CASE("Joint terminal rejects insufficient scratch", "[T69]") {
+    using namespace gradient_detail;
+    const std::array observable{Term{ReplayWord::from_string("Z"), 1.0}};
+    const std::array<LocalState, 1> local{{{0., 1.}}};
+    const std::array weights{1.};
+    std::array<Scalar, 1> partials{};
+    WorkspaceResource terminal{sizeof(InputFactor) - 1};
+    const auto contract = [&] {
+        contract_input<ReplayWord>(observable, local, partials, 1, weights, &terminal);
+    };
+    CHECK_THROWS_AS(contract(), ResourceLimitError);
+    CHECK_THROWS_AS(contract(), ResourceLimitError);
 }
