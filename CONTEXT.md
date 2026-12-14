@@ -22,6 +22,7 @@
 | M11 | Feature 分支完成 T55–T58 验证及审计整改 | 双线固定概率 CorrelatedXXFlip。用例、接口及基准见 [M11 ADR](docs/adr/2026-12-12_m11-correlated-xx-noise.md)。 |
 | M11.5 | a–c 初版，本机与 WSL2 已跑合成回归 | [ADR](docs/adr/2026-12-13_m11.5-product-state-shared-batch-vjp.md)。真实基线与 d 阶段待验收。 |
 | M12 | a/b/c 实验实现，e 已跑本地双平台 | [ADR](docs/adr/2026-12-13_m12-native-input-vjp.md)，[真实训练配对](benchmarks/m12/README.md)。T71 延期，T72 性能未达全目标，T73 feature CI 已通过。 |
+| M13 | 设计准备，尚未实现 | [ADR](docs/adr/2026-12-14_m13-shared-execution-reuse.md)。先做 FR-17a / T74，FR-17b/c 与 T75–T77 尚未启用，FR-17d 仅预研。 |
 
 `max_terms` 限制 canonical 初始项及每门非零预归并候选；`max_input_contributions` 限制原始 observable 项（含重复）。`max_workspace_bytes` 自 M5 起限制每条 tape 的实时原生工作区分配。近似截断依序列化门日程执行；Identity/GlobalPhase 跳过，零角度和全 I rotation 以及零概率通道仍触发归并与截断。详情见 [资源与日程 ADR](docs/adr/2026-12-02_m2-resource-schedule.md) 和 [M7 噪声 ADR](docs/adr/2026-12-08_m7-single-wire-noise.md)。
 
@@ -645,3 +646,29 @@ feature/20261213-m12-input-vjp 提交前工作区，开发元数据仍为 0.0.4�
   Feature 8f28d12a02ea3b7fd05ccd354bac0ed1ecf97d0df9a0ced6a5b3e0401b42a43f
   [GitHub Actions 49228739586](https://github.com/espREssOOOHHH/pennylane-pauliprop/actions/runs/49228739586)
   已通过 Linux/macOS quality、Linux ASan/UBSan 与 CPU Torch wheel 集成检查。
+
+## 2026-12-14 M13-0 开发准备
+
+M12 已合入 develop@b1a29f7，功能提交 8f28d12，T73 feature CI 已通过。
+ADR §1.2 描述的是审查前快照。T64/T65/T72 仍开放，T71 延期。
+本轮仅登记 [SDS §13.8](docs/SDS.md) 与 ADR。没有新增 Device 参数或跨调用缓存。
+
+| 证据 | 当前可用内容 | 限制 |
+|---|---|---|
+| 真实 16Q | [M12 配对与单组复测](benchmarks/m12/README.md) | 整步未达到原目标，不能外推 32Q |
+| 用户报告 32Q | B32/B96 的 Shift 分别 881/2327 ms，权重 VJP 421/436 ms | 分项未独立复跑，不能相加当作整步。135²=18225 不证明可因子化 |
+| 合成入口 | 相邻 q4multi 仓库本地 scripts/demo32.py，SHA-256 dc6b0c339e298d5c96d0be70c5b7b7f5627cc687b435f8ffa581303e78f90800 | 未跟踪脚本，仅静态核对。随机特征与标签，不计入 T74。现有 quantum.py 固定 16 线 |
+| 真实 32Q | 尚未确认冻结的训练配置与样本 | 未取得 A–D 配对结果，未作复用立项决定 |
+
+### 下一轮输入与执行顺序
+
+1. 确认真实 32Q 门序、线序、层数、测量、固定噪声、物理槽映射、参数和模型检查点。
+   冻结样本 ID、预处理、编码角、上游梯度、随机种子、loss reduction、优化器状态。
+   记录数据和脚本指纹，私有数据不入库。
+2. 固定 v0.0.6 与已合入 M12 的 Release 构建，逐平台记录 wheel 哈希、实际加载路径、
+   源码 SHA、编译选项、线程及资源上限。先用错误身份、非有限值、缺样本与失败记录
+   编写验证器回归，再测小规模 oracle 和真实配对。
+3. 按 SDS §12 冻结代表配置、checkpoint 与性能门槛。候选为总量子层降时 ≥15%、
+   另一批次退化 ≤5%、峰值 PMR ≤1.5 倍且满足硬预算。尚未批准替代门槛。
+4. macOS 与 WSL2 分别执行 A–D，分开记录无插桩计时和嵌套剖析。
+   交付 T74 证据及是否继续的决策。没有真实依据时不进入生产实现。
