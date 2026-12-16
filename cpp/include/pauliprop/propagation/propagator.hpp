@@ -391,38 +391,51 @@ void truncate(Sum& sum, const PropagationOptions& options, PropagationStats& sta
     });
 }
 
-template <typename Word>
-inline Scalar product_overlap(const Word& word, std::span<const std::array<Scalar, 2>> local,
-                              Scalar scale = 1, bool dual = true) {
+template <typename Word, typename Product>
+void multiply_local(const Word& word, std::span<const std::array<Scalar, 2>> local,
+                    Product& product) {
     if (local.size() != word.num_wires()) {
         throw std::invalid_argument("Product width mismatch");
     }
-    // A later exact zero (including Y in another limb) annihilates the seed.
-    bool underflow = false;
-    Scalar value = scale;
     for (std::size_t i = 0; i < Word::limb_count; ++i) {
         const auto axis_x = word.x_masks()[i];
         const auto axis_z = word.z_masks()[i];
         if ((axis_x & axis_z) != 0) {
-            return 0;
+            product.multiply(0.0);
+            return;
         }
         for (auto mask = axis_x | axis_z; mask != 0; mask &= mask - 1) {
             const auto bit = static_cast<std::size_t>(std::countr_zero(mask));
             const auto factor = local[(i * 64) + bit][(axis_z >> bit) & 1U];
             if (factor == 0.0) {
-                return 0;
+                product.multiply(0.0);
+                return;
             }
-            const auto next = value * factor;
-            if (dual && next == 0.0 && value != 0.0) {
-                underflow = true;
-            }
-            value = next;
+            product.multiply(factor);
         }
     }
-    if (underflow) {
+}
+
+struct DirectOverlap {
+    Scalar value;
+    bool underflow = false;
+    void multiply(Scalar factor) {
+        const auto next = value * factor;
+        underflow = factor != 0 && (underflow || (value != 0 && next == 0));
+        value = next;
+    }
+};
+
+template <typename Word>
+inline Scalar product_overlap(const Word& word, std::span<const std::array<Scalar, 2>> local,
+                              Scalar scale = 1, bool dual = true) {
+    DirectOverlap product{scale};
+    multiply_local(word, local, product);
+    // Ordinary (non-shared) reverse still stores FP64 seeds.
+    if (dual && product.underflow) {
         throw std::overflow_error("Product dual underflow");
     }
-    return value;
+    return product.value;
 }
 template <typename Word> inline Scalar overlap_word(const Word& word, const BasisState& state) {
     if (!state.local().empty()) {

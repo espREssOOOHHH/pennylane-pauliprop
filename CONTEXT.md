@@ -672,3 +672,23 @@ ADR §1.2 描述的是审查前快照。T64/T65/T72 仍开放，T71 延期。
    另一批次退化 ≤5%、峰值 PMR ≤1.5 倍且满足硬预算。尚未批准替代门槛。
 4. macOS 与 WSL2 分别执行 A–D，分开记录无插桩计时和嵌套剖析。
    交付 T74 证据及是否继续的决策。没有真实依据时不进入生产实现。
+
+### 2026-12-14 M13-0 前置修复：共享梯度下溢
+
+基线 24ca483，feature/20261214-m13-32q-profiling 工作区。已发布 v0.0.7
+可复现 32Q 全 π/2 异常，修复仅在开发构建（元数据 0.0.4）。
+[数值决策](docs/adr/2026-12-14_shared-vjp-underflow.md) 修订 T59/T62/T66/T68。
+tests/test_shared_input_vjp.py 新增 Decimal 乘积参考及极小 dual 经大系数恢复，
+修复前 8 失败、2 通过。tests/test_shared_review.py 核验 1e-100 的有效梯度，
+cpp/tests/test_gradient.cpp 核验指数对齐后的相消与溢出。
+
+- macOS arm64 CPython 3.13、LLVM 23 与 WSL2 x86_64 CPython 3.12、Clang 18
+  分别重建扩展，pytest -q 均 1183 通过、0 跳过、2 条既有 ComplexWarning。
+  WSL2 使用独立 pip --target，CMAKE_CXX_SCAN_FOR_MODULES=OFF。
+- 两端 Torch FP64 执行 q4multi scripts.demo32.bench(32,4,check=True,stress=True)，
+  全 π/2 行所在批次最大输入误差 8.88e-16，联合与单独 dw 最大差 0。
+  输入参考为同设备 Shift，权重对照共享同一反向实现。合成回归不替代 T74
+  真实训练验收。未重跑 MOSI/MOSEI，未变更 q4multi 或发布包。
+- 本机 scripts/check.sh 通过，基础环境 1150 通过、33 个可选依赖跳过，
+  完整环境结果见上。追加两条核心测试后单独复查 clang-tidy 与核心测试。
+  scripts/check-core.sh 普通、ASan/UBSan 和 TSan 三种配置各通过 87 个测试。

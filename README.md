@@ -115,7 +115,7 @@ can increase workspace use. Budget failures raise an exception.
 
 ### Experimental shared training (source checkout only)
 
-Shared VJP rejects nonzero cotangent magnitude ratios above 2^40. Intermediate overflow or dual products rounding to zero from nonzero factors raise OverflowError. Ill-conditioned cancellation can still lose precision.
+Shared VJP rejects nonzero cotangent magnitude ratios above 2^40. The development build keeps a separate exponent for shared reverse weights. Individual gradient contributions round to FP64, including subnormals and zero. Overflow still raises OverflowError. Ill-conditioned cancellation can still lose precision.
 
 Use one Exact hash suffix and fixed RY inputs in device wire order. Set
 `hadamard=True` on both calls for H before each RY. Forward returns a NumPy

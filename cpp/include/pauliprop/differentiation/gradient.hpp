@@ -1,6 +1,7 @@
 #ifndef PENNYLANE_PAULIPROP_DIFFERENTIATION_GRADIENT_HPP
 #define PENNYLANE_PAULIPROP_DIFFERENTIATION_GRADIENT_HPP
 
+#include <pauliprop/differentiation/scaled_dual.hpp>
 #include <pauliprop/propagation/propagator.hpp>
 
 #include <algorithm>
@@ -217,10 +218,27 @@ template <typename Word> struct ReverseState {
     }
 };
 
-template <typename Word>
+inline bool nonzero(Scalar value) { return value != 0; }
+inline bool nonzero(ScaledProduct value) { return value.fraction != 0; }
+
+inline void gather(Scalar& total, Scalar factor, Scalar value) {
+    total = detail::checked_sum(total, factor * value);
+}
+
+inline void gather(ScaledProduct& total, Scalar factor, ScaledProduct value) {
+    value.multiply(factor);
+    total.accumulate(value);
+}
+
+inline void gather(Scalar& total, Scalar factor, ScaledProduct value) {
+    value.multiply(factor);
+    total = detail::checked_sum(total, value.combine({}));
+}
+
+template <typename Word, typename Dual>
 void reverse_step(const BasicCircuit<Word>& circuit, const TraceStep<Word>& step,
                   std::span<const std::size_t> slots, WorkingGradient& result,
-                  std::pmr::vector<Term<Word>>& terms, Coefficients<Word>& dual,
+                  std::pmr::vector<Term<Word>>& terms, Dual& dual,
                   std::pmr::memory_resource* memory) {
     const auto& gate = circuit.gates[step.gate_index];
     const auto slot = std::lower_bound(slots.begin(), slots.end(), step.gate_index);
@@ -229,29 +247,29 @@ void reverse_step(const BasicCircuit<Word>& circuit, const TraceStep<Word>& step
         step.primal.snapshot_into(terms);
         for (const auto& term : terms) {
             visit_derivative(gate, term, step.trig, [&](const auto& mapped) {
-                component = detail::checked_sum(component, mapped.coeff * dual.find(mapped.word));
+                gather(component, mapped.coeff, dual.find(mapped.word));
             });
         }
     }
 
-    Coefficients<Word> previous_dual{memory};
+    Dual previous_dual{memory};
     for (const auto& word : step.support) {
-        Scalar coefficient = 0.0;
+        decltype(dual.find(word)) coefficient{0.0};
         propagation_detail::visit_expansion(gate, {word, 1.0}, step.trig, [&](const auto& mapped) {
-            coefficient = detail::checked_sum(coefficient, mapped.coeff * dual.find(mapped.word));
+            gather(coefficient, mapped.coeff, dual.find(mapped.word));
         });
-        if (coefficient != 0.0) {
+        if (nonzero(coefficient)) {
             previous_dual.add(word, coefficient);
         }
     }
     dual.exchange_contents(previous_dual);
 }
 
-template <typename Word>
+template <typename Word, typename Dual>
 void drain_reverse_trace(const BasicCircuit<Word>& circuit,
                          std::pmr::vector<TraceStep<Word>>& trace,
                          std::span<const std::size_t> slots, WorkingGradient& result,
-                         std::pmr::vector<Term<Word>>& terms, Coefficients<Word>& dual,
+                         std::pmr::vector<Term<Word>>& terms, Dual& dual,
                          std::pmr::memory_resource* memory) {
     while (!trace.empty()) {
         reverse_step(circuit, trace.back(), slots, result, terms, dual, memory);
@@ -312,11 +330,11 @@ std::size_t build_reverse_trace(const BasicCircuit<Word>& circuit,
     return cached;
 }
 
-template <typename Word>
+template <typename Word, typename Dual>
 void replay_reverse_trace(const BasicCircuit<Word>& circuit, const PropagationOptions& options,
                           std::span<const std::size_t> slots, std::size_t available,
                           std::pmr::vector<TraceStep<Word>>& checkpoints, WorkingGradient& result,
-                          std::pmr::vector<Term<Word>>& terms, Coefficients<Word>& dual,
+                          std::pmr::vector<Term<Word>>& terms, Dual& dual,
                           std::pmr::memory_resource* memory) {
     std::pmr::vector<TraceStep<Word>> trace{memory};
     std::size_t end = 0;
@@ -335,7 +353,8 @@ void replay_reverse_trace(const BasicCircuit<Word>& circuit, const PropagationOp
     }
 }
 
-template <typename Word, typename Seed = std::nullptr_t, typename Terminal = std::nullptr_t>
+template <typename Word, typename Dual = Coefficients<Word>, typename Seed = std::nullptr_t,
+          typename Terminal = std::nullptr_t>
 inline WorkingGradient
 cached_reverse(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> observable,
                std::span<const std::size_t> slots, const PropagationOptions& options,
@@ -345,7 +364,7 @@ cached_reverse(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> ob
     WorkingGradient result{0.0, std::pmr::vector<Scalar>(slots.size(), memory), {}, false};
     std::pmr::vector<Term<Word>> terms{memory};
     std::pmr::vector<TraceStep<Word>> stored{memory};
-    Coefficients<Word> dual{memory};
+    Dual dual{memory};
     const auto cached = [&] {
         ReverseState<Word> state{
             canonical_observable<Coefficients<Word>>(circuit, observable, options, memory),
@@ -374,7 +393,7 @@ cached_reverse(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> ob
                     return seed(word);
                 }
             }();
-            if (coeff != 0.0) {
+            if (nonzero(coeff)) {
                 dual.add(word, coeff);
             }
         }

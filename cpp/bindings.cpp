@@ -492,10 +492,6 @@ compute_shared(const pauliprop::BasicCircuit<Word>& circuit,
     const auto width = circuit.num_wires;
     const auto observable = make_terms<Word>(measurement, width, options, memory);
     std::pmr::vector<Scalar> input{memory};
-    const auto phi = [&](const Word& word, std::size_t row, Scalar scale) {
-        return propagation_detail::product_overlap(word, states.subspan(row * width, width), scale,
-                                                   weights.has_value());
-    };
     const auto terminal = [&](std::span<const Term<Word>> terms) {
         if constexpr (Mode != SharedMode::Legacy) {
             input.resize(states.size());
@@ -509,14 +505,18 @@ compute_shared(const pauliprop::BasicCircuit<Word>& circuit,
     };
     if (weights && Mode != SharedMode::Input) {
         const auto seed = [&](const Word& word) {
-            Scalar total = 0;
+            gradient_detail::ScaledProduct total{0.0};
             for (std::size_t row = 0; row < weights->size(); ++row) {
-                total = detail::checked_sum(total, phi(word, row, (*weights)[row][index]));
+                gradient_detail::ScaledProduct product;
+                product.multiply((*weights)[row][index]);
+                propagation_detail::multiply_local(word, states.subspan(row * width, width),
+                                                   product);
+                total.accumulate(product);
             }
             return total;
         };
-        auto result = gradient_detail::cached_reverse<Word>(circuit, observable, slots, options,
-                                                            gradient, memory, seed, terminal);
+        auto result = gradient_detail::cached_reverse<Word, gradient_detail::ScaledDual<Word>>(
+            circuit, observable, slots, options, gradient, memory, seed, terminal);
         return {std::move(result), std::move(input)};
     }
     auto [sum, statistics] = propagation_detail::propagate_sum<HashPauliSum<Word>, Word>(
@@ -528,7 +528,9 @@ compute_shared(const pauliprop::BasicCircuit<Word>& circuit,
         for (std::size_t row = 0; row < output.size(); ++row) {
             Scalar value = 0;
             for (const auto& term : snapshot) {
-                value = detail::checked_sum(value, phi(term.word, row, term.coeff));
+                value = detail::checked_sum(
+                    value, propagation_detail::product_overlap(
+                               term.word, states.subspan(row * width, width), term.coeff, false));
             }
             output[row][index] = value;
         }

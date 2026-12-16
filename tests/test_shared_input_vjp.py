@@ -218,8 +218,8 @@ def test_t66_signed_subnormal():
     dev = qml.device("pauliprop.cpu", wires=2)
     dx = dev.shared_input_vjp(tape, [[0.0, -tiny]], [[1.0]])
     assert dx[0, 0] == -tiny
-    with pytest.raises(OverflowError):
-        dev.shared_input_vjp(tape, [[0.0, -tiny]], [[0.25]])
+    rounded = dev.shared_input_vjp(tape, [[0.0, -tiny]], [[0.25]])
+    np.testing.assert_array_equal(rounded, [[0.0, 0.0]])
 
 
 def test_t68_equal_cotangents_ill_conditioned():
@@ -253,3 +253,44 @@ def test_t68_wide_noisy_joint_parity(interval):
     for name in ("pauli_stats", "recomputed_steps", "trace_builds", "native_propagations"):
         joint, legacy = tracker.history[name]
         assert joint == legacy
+
+
+@pytest.mark.parametrize("width", [19, 20, 21, 32])
+@pytest.mark.parametrize("interval", [None, 1])
+def test_t68_half_pi_products(width, interval):
+    from decimal import Decimal, localcontext
+
+    dev = qml.device("pauliprop.cpu", wires=width, checkpoint_interval=interval, threads=2)
+    word = qml.prod(*(qml.X(i) for i in range(width)))
+    tape = qml.tape.QuantumScript([qml.RY(0.0, 0)], [qml.expval(word), qml.expval(qml.X(0))])
+    for angle in (np.pi / 2, np.nextafter(np.pi / 2, np.inf), np.pi / 2 - 1e-10):
+        x = np.full((1, width), angle)
+        with localcontext() as ctx:
+            ctx.prec = 100
+            partial = float(
+                -Decimal(float(np.sin(angle))) * Decimal(float(np.cos(angle))) ** (width - 1)
+            )
+        for single in (0.0, 1.0):
+            g = [[1.0, single]]
+            expected = np.full_like(x, partial)
+            expected[0, 0] -= single * np.sin(angle)
+            dx, dw = dev.shared_vjp(tape, x, g, hadamard=True, return_input_grad=True)
+            np.testing.assert_allclose(dx, expected, rtol=1e-13, atol=0)
+            np.testing.assert_allclose(dw, expected[0, :1], rtol=1e-13, atol=0)
+            np.testing.assert_array_equal(dx, dev.shared_input_vjp(tape, x, g, hadamard=True))
+            np.testing.assert_array_equal(dw, dev.shared_vjp(tape, x, g, hadamard=True))
+
+
+@pytest.mark.parametrize("interval", [None, 1])
+def test_t68_dual_survives_until_large_derivative(interval):
+    dev = qml.device("pauliprop.cpu", wires=2, checkpoint_interval=interval)
+    tape = qml.tape.QuantumScript(
+        [qml.RY(0.0, 0), qml.RY(0.0, 0)],
+        [qml.expval(1e300 * (qml.X(0) @ qml.X(1)))],
+        trainable_params=[0],
+    )
+    x = [[0.0, 1e-100], [0.0, -1e-100]]
+    g = [[1e-300], [-1e-300]]
+    dx, dw = dev.shared_vjp(tape, x, g, return_input_grad=True)
+    np.testing.assert_allclose(dx, [[1e-100, 0.0]] * 2, rtol=1e-13, atol=0)
+    np.testing.assert_allclose(dw, [2e-100], rtol=1e-13, atol=0)

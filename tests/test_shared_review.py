@@ -31,8 +31,8 @@ def test_t59_scaled_overlap():
     for value in (folded.execute(tape), dev.shared_forward(empty, [[1e-200] * 2])[0, 0]):
         assert value == pytest.approx(1e-100, rel=1e-13, abs=0)
     active = qml.tape.QuantumScript([qml.RY(0.0, 0)], obs, trainable_params=[0])
-    with pytest.raises(OverflowError, match="underflow"):
-        dev.shared_vjp(active, [[0.0, 1e-100]], [[1e-300]])
+    result = dev.shared_vjp(active, [[0.0, 1e-100]], [[1e-300]])
+    assert result[0] == pytest.approx(1e-100, rel=1e-13, abs=0)
 
 
 @pytest.mark.parametrize("threads", [1, 2, 4, 8])

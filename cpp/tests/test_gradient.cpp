@@ -632,3 +632,25 @@ TEST_CASE("Joint terminal rejects insufficient scratch", "[T69]") {
     CHECK_THROWS_AS(contract(), ResourceLimitError);
     CHECK_THROWS_AS(contract(), ResourceLimitError);
 }
+
+TEST_CASE("Shared reverse keeps scaled seeds through cancellation and contraction", "[T62][T68]") {
+    using namespace gradient_detail;
+    ScaledProduct tiny;
+    tiny.multiply(0x1p-800);
+    tiny.multiply(0x1p-400);
+    CHECK((tiny.combine({}) == 0.0));
+    ScaledProduct total{0.0};
+    gather(total, 1., tiny);
+    gather(total, -0.5, tiny);
+    Scalar result = 0;
+    gather(result, 0x1p600, total);
+    CHECK((result == 0x1p-601));
+    gather(total, -0.5, tiny);
+    CHECK_FALSE(nonzero(total));
+}
+
+TEST_CASE("Shared reverse checks overflow after exponent alignment", "[T62]") {
+    gradient_detail::ScaledProduct large;
+    large.multiply(0x1p1023);
+    CHECK_THROWS_AS(large.accumulate(large), std::overflow_error);
+}
