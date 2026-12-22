@@ -302,6 +302,30 @@ def test_device_input_contribution_limit_is_typed_with_native_context():
     )
 
 
+def test_device_variance_input_contribution_error_has_full_native_context():
+    device = qml.device("pauliprop.cpu", wires=2, max_input_contributions=3)
+    observable = qml.Z(0) + qml.Z(1) + qml.Z(0) @ qml.Z(1) + qml.I(0)
+    tape = qml.tape.QuantumScript([], [qml.expval(qml.Z(0)), qml.var(observable)])
+    expected = {
+        "contributions": 4,
+        "limit": 3,
+        "measurement_index": 1,
+        "tape_index": 0,
+        "peak_workspace_bytes": "unavailable",
+    }
+    with pytest.raises(ResourceLimitError) as caught:
+        device.execute(tape)
+    parsed = _assert_fields(str(caught.value), expected)
+    assert set(parsed) == set(expected)
+    assert str(caught.value).startswith("Observable exceeded max_input_contributions: ")
+
+    valid = qml.tape.QuantumScript([], [qml.expval(qml.Z(0))])
+    with pytest.raises(ResourceLimitError) as caught:
+        device.execute([valid, tape])
+    parsed = _assert_fields(str(caught.value), {**expected, "tape_index": 1})
+    assert set(parsed) == set(expected)
+
+
 def test_input_contribution_limit_through_gradient_and_shared_entries():
     with pytest.raises(ResourceLimitError) as caught:
         _core.differentiate_native(

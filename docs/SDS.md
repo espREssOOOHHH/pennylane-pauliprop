@@ -561,7 +561,7 @@ PennyLane 0.45.1 的 `qml.execute` 配置钩子只收到批次首个 tape。
 每条原始 tape 调用 `setup_execution_config(config, tape)` 并明确 `trainable_params`。
 有限差分仅支持 `n=1`，允许更高精度的 `approx_order`；有损 opt-in 必须为布尔值。
 
-PauliRot、MultiRZ 和 IsingXX/YY/ZZ 各映射为一个原生传播步骤。U1/U2/U3 使用受限分解。Python 的 `max_input_contributions` 逐测量限制 PennyLane 已生成的 PauliSentence 条目数，不约束源表达式构造或总内存；超限抛 `pennylane_pauliprop.ResourceLimitError`。普通 observable 由原生 `make_terms` 检查并带完整位置/峰值字段；方差原始 PauliSentence 的预检同样使用该类型并记录 `contributions`、`limit`。Tracker 的 `executions` 和 `simulations` 均以 tape 计数；`native_propagations` 以测量计数，`native_gate_count` 为每次 tape 序列化的门数，`resources` 描述进入设备的逻辑 tape。
+PauliRot、MultiRZ 和 IsingXX/YY/ZZ 各映射为一个原生传播步骤。U1/U2/U3 使用受限分解。Python 的 `max_input_contributions` 逐测量限制 PennyLane 已生成的 PauliSentence 条目数，不约束源表达式构造或总内存；超限抛 `pennylane_pauliprop.ResourceLimitError`。普通 observable 由原生 `make_terms` 检查并带完整位置/峰值字段；方差原始 PauliSentence 的预检同样使用该类型并记录 `contributions`、`limit`、`measurement_index`、`tape_index`、`peak_workspace_bytes=unavailable`。该 Python 预检尚未进入原生传播或分配工作区；`measurement_index` 取该方差将展开的首个原生 observable 位置，`tape_index` 为批次内序号。Tracker 的 `executions` 和 `simulations` 均以 tape 计数；`native_propagations` 以测量计数，`native_gate_count` 为每次 tape 序列化的门数，`resources` 描述进入设备的逻辑 tape。
 
 T71 条件立项，通过资格、shape 和成本验证前保留 broadcast_expand。不得从参数值相等推断共享。
 

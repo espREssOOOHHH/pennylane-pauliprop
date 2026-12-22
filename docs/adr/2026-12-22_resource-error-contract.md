@@ -37,7 +37,7 @@ Execution exceeded max_workspace_bytes: requested=16 live=0 limit=0 measurement_
 
 异常仍由原生调用抛出，不返回部分结果。并行窗口按输入顺序报告首个失败测量；所有已启动 worker 在异常翻译前回收。失败调用不写 tracker；同一 Device 调整预算后可重试。带 tracker 的顺序批次只保留失败前已经完成的 tape 记录。`max_terms` 仍限制候选词数，不是内存上限；`max_workspace_bytes` 独立限制实时工作区。
 
-Python Device 的普通 observable 序列化不再重复预检 `max_input_contributions`，由原生 `make_terms` 抛出带 `measurement_index`、`tape_index` 与峰值字段的 `ResourceLimitError`。方差路径需按含 identity 偏置的原始 PauliSentence 检查，保留 Python 预检但同样抛 `ResourceLimitError`，消息含 `contributions`、`limit`；两种路径均可由 Track B 类型优先分类器识别。
+Python Device 的普通 observable 序列化不再重复预检 `max_input_contributions`，由原生 `make_terms` 抛出带 `measurement_index`、`tape_index` 与峰值字段的 `ResourceLimitError`。方差路径需按含 identity 偏置的原始 PauliSentence 检查，保留 Python 预检但同样抛 `ResourceLimitError`；它在尚未进入原生传播时抛出，字段集与原生路径一致：`contributions`、`limit`、该方差首个原生 observable 的 `measurement_index`、批次中的 `tape_index`，以及实际尚未计量的 `peak_workspace_bytes=unavailable`。两种路径均可由 Track B 类型优先分类器识别。
 
 ## 备选与取舍
 

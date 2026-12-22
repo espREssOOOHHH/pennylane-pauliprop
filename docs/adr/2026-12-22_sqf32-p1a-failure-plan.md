@@ -275,10 +275,12 @@ tape = qml.tape.QuantumScript(
 
 | 阶段 | 范围 | 交付与出口 | 当前状态 |
 |---|---|---|---|
-| 1 | Track A：pauliprop 资源错误契约 | 显式 `ResourceLimitError`、四类资源字段与 bindings 位置/峰值、T12/T31/T78 回归、ADR/SDS/CONTEXT 同步 | `f5833ec` + 复审整改 `617b409` 已提交；Device 四限额均类型化；未 push、未发布 |
+| 1 | Track A：pauliprop 资源错误契约 | 显式 `ResourceLimitError`、四类资源字段与 bindings 位置/峰值、T12/T31/T78 回归、ADR/SDS/CONTEXT 同步 | `f5833ec` + 复审整改 `617b409` + 第二轮复审整改已提交并推送；Device 四限额均类型化，variance Python 预检补齐完整字段集 |
 | 2 | Track B：q4multi 隔离分类与零执行诊断 | 类型优先、文本兜底的分类器；worker 注入假设备与 orchestrator mock 回归；白名单与 `failure_code` 不变；诊断步骤保持零执行 | 已在 `.sqf32_v3_p1a_phase2_track_b` 隔离副本提交 `060badd`；28 项回归通过；未触碰签批包 |
-| 3 | Track F + Track E：q4multi 隔离数值正确性 | 修复 worker 的 Z 读出；修复冻结参考或改用生产 v2；验证 core=0、保迹、16 线 oracle、v2 一致性与 prefix 0 raw72 | 已完成并测试：24 个读出精确为 `Z/X/Y[24..31]`；参考收缩修正；保迹、core=0、三 window/prefix0 16 线、生产 v2 raw/mean、VJP 差分、prefix0 PauliProp 均通过；详见隔离副本 `docs/PHASE3_TRACK_EF_NOTES.md` |
+| 3 | Track F + Track E：q4multi 隔离数值正确性 | 修复 worker 的 Z 读出；修复冻结参考或改用生产 v2；验证 core=0、保迹、16 线 oracle、v2 一致性与 prefix 0 raw72 | 已完成并测试：24 个读出精确为 `Z/X/Y[24..31]`；参考收缩修正；保迹、core=0、三 window/prefix0 16 线、生产 v2 raw/mean、VJP 差分均通过；第二轮定位 QNode `2.9009e-8` 为 worker 未设 Torch 默认 `float64` 的边界降精度，修复后 QNode 对直接 tape 最大差 `0.0`、对 oracle 约 `1e-15`；详见隔离副本 `docs/PHASE3_TRACK_EF_NOTES.md` |
 | 4 | 跨仓小闭环与 Track D 证据审计 | 新异常类型进入隔离 `classify()`；运行白名单、worker/orchestrator 最小闭环；独立 SHA256 清单并复核原证据只读 | 已完成：用 `617b409` 新建 Python 3.12 wheel，真实 `max_terms` 与 Device `max_input_contributions` 错误经 `parse_failure_fields`/`classify()` 为 `resource_exhaustion`；签批包 86 文件哈希保持；详见 `PHASE4_CLOSED_LOOP_AUDIT.md` |
-| 5 | Track C：可行性重设计 | 在正确 oracle 下记录抬限额后的 prefix 1 全读出与 prefix 2 同预算结论；截断仅以独立契约评估 | 已完成本机合成探索，未创建新签批 actual：prefix1 30M/6GiB 24/24 完成且通过 exact 容差；prefix2 同预算 Y0 在 30M 候选处失败；截断 `min_abs_coeff=1e-4` 单独记录且不通过 exact；详见 `PHASE5_FEASIBILITY_REPORT.md` |
+| 5 | Track C：可行性重设计 | 在正确 oracle 下记录抬限额后的 prefix 1 全读出与 prefix 2 同预算结论；截断仅以独立契约评估 | 已完成本机合成探索，未创建新签批 actual：**以下仅为直接 NumPy tape `Device.execute` 路径，不是 Torch QNode harness，也不包含升预算梯度**；prefix1 30M/6GiB 24/24 完成且通过 exact 容差；prefix2 同预算 Y0 在 30M 候选处失败；截断 `min_abs_coeff=1e-4` 单独记录且不通过 exact；详见 `PHASE5_FEASIBILITY_REPORT.md` |
 
-Track D 的隔离目录、独立 SHA256、证据只读、禁真实数据/训练约束贯穿各阶段。阶段 1 只修改 pauliprop 工作区；阶段 2–3 的 q4multi 改动仅进入新建隔离副本，不触碰签批包。
+Track D 的隔离目录、独立 SHA256、证据只读、禁真实数据/训练约束贯穿各阶段。阶段 1 只修改 pauliprop 工作区；阶段 2–3 的 q4multi 改动仅进入新建隔离副本，不触碰签批包。隔离副本已加入 q4multi 的 `.gitignore`，外层例行 `git add -A` 不会收入其中的签批证据副本。
+
+**资格状态不变：P1a 本身仍为 STOPPED。**阶段 3–5 的修复、误差对照与升预算可行性数字不创建新 release ID/签名，也不构成重新资格化；本轮后续的仓库集成与 CI 发布工作流仅发布软件提交，不改变签批 actual 状态。

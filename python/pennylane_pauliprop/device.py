@@ -461,7 +461,7 @@ class PauliPropagationDevice(Device):
                 raise ValueError("Operation decomposition exceeds the gate limit")
         return expanded
 
-    def _serialize(self, tape, *, differentiated=False, variance_plans=None):
+    def _serialize(self, tape, *, differentiated=False, variance_plans=None, tape_index=0):
         if tape.shots:
             raise ValueError("Finite shots are not supported")
         if tape.batch_size is not None:
@@ -515,7 +515,11 @@ class PauliPropagationDevice(Device):
                 continue
             sentence = measurement.obs.pauli_rep
             if isinstance(measurement, qml.measurements.VarianceMP):
-                plan = self._variance_plan(sentence)
+                plan = self._variance_plan(
+                    sentence,
+                    measurement_index=len(observables),
+                    tape_index=tape_index,
+                )
                 if variance_plans is not None:
                     variance_plans.append(plan)
                 observables.extend(
@@ -545,11 +549,13 @@ class PauliPropagationDevice(Device):
             raise ValueError("Observable coefficients must be finite and real")
         return value.real
 
-    def _check_input_contributions(self, count):
+    def _check_input_contributions(self, count, *, measurement_index, tape_index):
         if self.max_input_contributions is not None and count > self.max_input_contributions:
             raise ResourceLimitError(
                 "Observable exceeded max_input_contributions: "
-                f"contributions={count} limit={self.max_input_contributions}"
+                f"contributions={count} limit={self.max_input_contributions} "
+                f"measurement_index={measurement_index} tape_index={tape_index} "
+                "peak_workspace_bytes=unavailable"
             )
 
     def _serialize_terms(self, sentence, wire_map):
@@ -561,8 +567,12 @@ class PauliPropagationDevice(Device):
             terms.append(("".join(letters), self._real_coefficient(coefficient)))
         return terms
 
-    def _variance_plan(self, sentence):
-        self._check_input_contributions(len(sentence))
+    def _variance_plan(self, sentence, *, measurement_index=0, tape_index=0):
+        self._check_input_contributions(
+            len(sentence),
+            measurement_index=measurement_index,
+            tape_index=tape_index,
+        )
         if len(sentence) > _MAX_VARIANCE_TERMS:
             raise ValueError(f"Variance supports at most {_MAX_VARIANCE_TERMS} Pauli terms")
         coefficients = {word: self._real_coefficient(value) for word, value in sentence.items()}
@@ -797,9 +807,9 @@ class PauliPropagationDevice(Device):
         kernel = _core.execute_native_with_stats if tracker_active else _core.execute_native
 
         def jobs():
-            for tape in tapes:
+            for tape_index, tape in enumerate(tapes):
                 variances = []
-                serialized = self._serialize(tape, variance_plans=variances)
+                serialized = self._serialize(tape, variance_plans=variances, tape_index=tape_index)
                 yield (
                     (tape, variances),
                     (*serialized, *self._propagation_options(), self.storage),
