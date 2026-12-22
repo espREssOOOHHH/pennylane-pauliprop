@@ -653,16 +653,20 @@ class PauliPropagationDevice(Device):
         self.tracker.record()
 
     def _run_tape_jobs(self, jobs, tape_count, kernel):
-        prefix = (self.product_prefix,) if self.product_prefix else ()
+        prefix = (self.product_prefix,)
+        indexed_jobs = enumerate(jobs)
+
         # Tracker-visible calls keep completed-tape accounting on the caller.
         if self.tracker.active or self.threads == 1 or tape_count < 2:
-            for tape, arguments, tail in jobs:
-                yield tape, arguments, kernel(*arguments, self.threads, *tail, *prefix)
+            for tape_index, (tape, arguments, tail) in indexed_jobs:
+                result = kernel(*arguments, self.threads, *tail, *prefix, tape_index)
+                yield tape, arguments, result
             return
 
         def run(job):
-            tape, arguments, tail = job
-            return tape, arguments, kernel(*arguments, 1, *tail, *prefix)
+            tape_index, (tape, arguments, tail) = job
+            result = kernel(*arguments, 1, *tail, *prefix, tape_index)
+            return tape, arguments, result
 
         # Lower Python tapes on the caller and queue at most one worker window.
         workers = min(tape_count, self.threads)
@@ -671,7 +675,7 @@ class PauliPropagationDevice(Device):
                 window = []
                 preparation_error = None
                 try:
-                    window.extend(islice(jobs, workers))
+                    window.extend(islice(indexed_jobs, workers))
                 except Exception as error:
                     preparation_error = error
                 yield from pool.map(run, window)

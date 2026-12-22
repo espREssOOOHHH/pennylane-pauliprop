@@ -15,11 +15,26 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 using namespace pauliprop;
+
+namespace {
+
+template <typename Work> std::string resource_message(Work&& work) {
+    try {
+        work();
+    } catch (const ResourceLimitError& error) {
+        return error.what();
+    }
+    FAIL("Expected ResourceLimitError");
+    return {};
+}
+
+} // namespace
 
 TEST_CASE("Cached Reverse preserves support through exact cancellation", "[T21][T22][T23]") {
     constexpr Scalar angle = 0.4;
@@ -94,6 +109,76 @@ TEST_CASE("Cache budget counts support that is invisible to forward term limits"
     CHECK_THROWS_AS(differentiate(circuit, observable, slots, propagation, tiny),
                     ResourceLimitError);
     CHECK((differentiate(circuit, observable, slots, propagation).gradient[0] == -1.0));
+}
+
+TEST_CASE("Gradient budget errors retain step, count, limit and cached entries", "[T12][T78]") {
+    const Circuit circuit{
+        1,
+        BasisState::zero(1),
+        {PauliRotationOperation{PropagationWord::from_string("Y"), 0.4}},
+    };
+    const std::array observable{Term{PropagationWord::from_string("X"), 1.0}};
+    const std::array<std::size_t, 1> slots{0};
+    const auto message = resource_message([&] {
+        static_cast<void>(
+            differentiate(circuit, observable, slots, {}, {GradientSemantics::Exact, 3}));
+    });
+    CHECK((message.starts_with("Differentiation exceeded max_gradient_terms: ")));
+    for (const auto* field : {
+             "count=2",
+             "limit=3",
+             "cached=2",
+             "step_index=0",
+             "gate_index=0",
+             "reverse_index=0",
+             "gates=1",
+             "stage=reverse_trace",
+         }) {
+        CAPTURE(field);
+        CHECK((message.find(field) != std::string::npos));
+    }
+
+    const auto initial = resource_message([&] {
+        static_cast<void>(
+            differentiate(circuit, observable, slots, {}, {GradientSemantics::Exact, 0}));
+    });
+    for (const auto* field : {
+             "count=1",
+             "limit=0",
+             "cached=0",
+             "stage=initial",
+         }) {
+        CAPTURE(field);
+        CHECK((initial.find(field) != std::string::npos));
+    }
+    CHECK((
+        differentiate(circuit, observable, slots, {}, {GradientSemantics::Exact, 10}).gradient[0] !=
+        0.0));
+}
+
+TEST_CASE("Gradient budget diagnostics name rewind undo and unspecified stages", "[T12][T78]") {
+    const gradient_detail::GradientBudget undo_budget{
+        0,
+        4,
+        gradient_detail::GradientStep{"rewind_undo", 2, 1, std::nullopt, 4},
+    };
+    const auto undo = resource_message([&] { gradient_detail::check_budget(1, undo_budget); });
+    for (const auto* field : {
+             "count=1",
+             "limit=4",
+             "cached=4",
+             "step_index=2",
+             "gate_index=1",
+             "gates=4",
+             "stage=rewind_undo",
+         }) {
+        CAPTURE(field);
+        CHECK((undo.find(field) != std::string::npos));
+    }
+
+    const gradient_detail::GradientBudget unspecified{0, 1, gradient_detail::GradientStep{}};
+    const auto fallback = resource_message([&] { gradient_detail::check_budget(1, unspecified); });
+    CHECK((fallback.find("stage=unspecified") != std::string::npos));
 }
 
 // Catch2 expands each trace assertion into several branches.
@@ -446,8 +531,9 @@ std::size_t exercise_checkpoint_sweeps(const BasicCircuit<ReplayWord>& circuit,
     }();
     if (fail_replay) {
         CHECK_THROWS_AS(replay_reverse_trace(circuit, {}, slots,
-                                             options.max_gradient_terms - cached, checkpoints,
-                                             result, terms, dual, &workspace),
+                                             options.max_gradient_terms - cached,
+                                             options.max_gradient_terms, checkpoints, result, terms,
+                                             dual, &workspace),
                         ResourceLimitError);
     }
     return workspace.peak_bytes();

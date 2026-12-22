@@ -268,3 +268,15 @@ tape = qml.tape.QuantumScript(
 
 - 开发机复现脚本与原始结果：`/home/dosh/repo/sqf32_repro_20261222/`（`repro.py`、`child_*.json`、`results.jsonl`、`*.log`）。
 - 复现未改动签批包：8 个证据文件与 worker、reference 的 SHA256 与原值一致。
+
+## 10. 分阶段实施（2026-12-22）
+
+| 阶段 | 范围 | 交付与出口 | 当前状态 |
+|---|---|---|---|
+| 1 | Track A：pauliprop 资源错误契约 | 显式 `ResourceLimitError`、四类资源字段与 bindings 位置/峰值、T12/T31/T78 回归、ADR/SDS/CONTEXT 同步 | 本机工作区实现并测试，待审核；未发布 |
+| 2 | Track B：q4multi 隔离分类与零执行诊断 | 类型优先、文本兜底的分类器；worker 注入假设备与 orchestrator mock 回归；白名单与 `failure_code` 不变；诊断步骤保持零执行 | 未开始 |
+| 3 | Track F + Track E：q4multi 隔离数值正确性 | 修复 worker 的 Z 读出；修复冻结参考或改用生产 v2；验证 core=0、保迹、16 线 oracle、v2 一致性与 prefix 0 raw72 | 未开始 |
+| 4 | 跨仓小闭环与 Track D 证据审计 | 新异常类型进入隔离 `classify()`；运行白名单、worker/orchestrator 最小闭环；独立 SHA256 清单并复核原证据只读 | 未开始 |
+| 5 | Track C：可行性重设计 | 先取得新授权；在正确 oracle 下记录抬限额后的 prefix 1 全读出与 prefix 2 同预算结论；截断仅以独立契约评估 | 未开始，需新授权 |
+
+Track D 的隔离目录、独立 SHA256、证据只读、禁真实数据/训练约束贯穿各阶段。阶段 1 只修改 pauliprop 工作区；阶段 2–3 的 q4multi 改动仅进入新建隔离副本，不触碰签批包。

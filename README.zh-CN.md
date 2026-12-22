@@ -63,7 +63,7 @@ print(qml.grad(circuit)(angle))  # -0.389418342...
 - **精确与截断模式。** 默认精确传播。设置 `min_abs_coeff` 或 `max_weight` 可开启截断。通过 PennyLane 的 tracker 可查看每项测量的传播统计。
 - **一阶导数。** 无损模式的 `diff_method="device"` 和 `"best"` 提供原生 Jacobian、JVP、VJP，支持广播参数。无损模式也支持 PennyLane 的 parameter-shift 与有限差分。开启截断后，使用 `diff_method="device"` 并显式设置 `gradient_semantics="local_truncated"` 可求当前保留分支的导数。 `"approximate_rewind"` 提供估计 Jacobian 和 VJP。有损有限差分需设置 `allow_approximate_finite_diff=True`。
 
-非 JIT 的 JAX 可以对 Rewind 返回的估计 Jacobian 做框架内乘积，请保持 `device_vjp=False`。传播和梯度资源限制通过设备构造参数设置。
+非 JIT 的 JAX 可以对 Rewind 返回的估计 Jacobian 做框架内乘积，请保持 `device_vjp=False`。传播和梯度资源限制通过设备构造参数设置。超过资源上限会抛出 `pennylane_pauliprop.ResourceLimitError`（`RuntimeError` 子类），消息保留原前缀并追加门/tape 位置与资源统计；普通前向与微分入口在未设置工作区上限且未启用统计时报告 `peak_workspace_bytes=unavailable`，shared 入口保持原有工作区计数。
 
 设置 `storage="sorted"` 可选用有序向量前向后端，设置 `threads=4` 可并行执行 tape、测量或大型前向候选块。默认为 Hash 和单线程。用 `max_workspace_bytes` 限制每条 tape 的原生工作区。原生只读门和 wire 表示按输入存储计量。Tracker 的 `peak_workspace_bytes` 提供实测峰值。设置预算时应给并行分配重叠留出余量。
 

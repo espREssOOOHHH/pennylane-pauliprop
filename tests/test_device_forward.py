@@ -654,7 +654,7 @@ def test_lossy_finite_diff_uses_full_stable_schedule_with_real_discard(monkeypat
                 tuple(args[1]),
                 tuple((name, tuple(wires)) for name, wires, _ in args[2]),
                 tuple(tuple(terms) for terms in args[3]),
-                args[4:],
+                args[4:-1],
             )
         )
         return original(*args)

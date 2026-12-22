@@ -141,7 +141,9 @@ def test_parallel_tapes_share_thread_limit_without_nested_workers(monkeypatch):
     barrier = Barrier(4)
 
     def record(*args):
-        assert args[-2] == 1
+        assert args[-4] == 1
+        assert args[-2] == 0
+        assert args[-1] in range(4)
         barrier.wait(timeout=10)
         return native(*args)
 

@@ -148,6 +148,19 @@ struct PropagationResult {
 
 namespace propagation_detail {
 
+struct PropagationPosition {
+    std::size_t gate_index;
+    std::optional<std::size_t> reverse_index;
+    std::size_t gates;
+};
+
+struct TermLimitContext {
+    std::size_t current_terms = 0;
+    std::size_t peak_terms = 0;
+    std::size_t generated_terms = 0;
+    std::optional<PropagationPosition> position = std::nullopt;
+};
+
 [[nodiscard]] inline std::size_t checked_count_add(std::size_t lhs, std::size_t rhs) {
     if (rhs > std::numeric_limits<std::size_t>::max() - lhs) {
         throw ResourceLimitError("Propagation term counter overflowed");
@@ -274,9 +287,33 @@ inline void update_counter(std::size_t& target, std::size_t increment, const cha
     }
 }
 
-inline void check_term_limit(std::size_t count, const PropagationOptions& options) {
+inline void check_term_limit(std::size_t count, const PropagationOptions& options,
+                             const TermLimitContext& context) {
     if (options.max_terms && count > *options.max_terms) {
-        throw ResourceLimitError("Propagation exceeded max_terms before expansion");
+        std::string message =
+            "Propagation exceeded max_terms before expansion: candidates=" + std::to_string(count) +
+            " limit=" + std::to_string(*options.max_terms);
+        if (context.position) {
+            message += " gate_index=" + std::to_string(context.position->gate_index);
+            if (context.position->reverse_index) {
+                message += " reverse_index=" + std::to_string(*context.position->reverse_index);
+            }
+            message += " gates=" + std::to_string(context.position->gates);
+        } else {
+            message += " stage=initial";
+        }
+        message += " current_terms=" + std::to_string(context.current_terms) +
+                   " peak_terms=" + std::to_string(context.peak_terms) +
+                   " generated_terms=" + std::to_string(context.generated_terms);
+        throw ResourceLimitError(message);
+    }
+}
+
+inline void check_input_contribution_limit(std::size_t count, const PropagationOptions& options) {
+    if (options.max_input_contributions && count > *options.max_input_contributions) {
+        throw ResourceLimitError(
+            "Observable exceeded max_input_contributions: contributions=" + std::to_string(count) +
+            " limit=" + std::to_string(*options.max_input_contributions));
     }
 }
 
@@ -485,9 +522,7 @@ template <typename Sum, typename Word>
 [[nodiscard]] Sum
 canonical_observable(const BasicCircuit<Word>& circuit, std::span<const Term<Word>> observable,
                      const PropagationOptions& options, std::pmr::memory_resource* memory) {
-    if (options.max_input_contributions && observable.size() > *options.max_input_contributions) {
-        throw ResourceLimitError("Observable exceeded max_input_contributions");
-    }
+    check_input_contribution_limit(observable.size(), options);
     static_cast<void>(checked_byte_size(observable.size(), sizeof(Term<Word>)));
 
     auto current = make_sum<Sum>(memory);
@@ -505,18 +540,21 @@ canonical_observable(const BasicCircuit<Word>& circuit, std::span<const Term<Wor
         }
         current.canonicalize();
     }
-    check_term_limit(current.size(), options);
+    check_term_limit(current.size(), options,
+                     TermLimitContext{current.size(), current.size(), 0, std::nullopt});
     return current;
 }
 
 template <typename Sum, typename Word>
-[[nodiscard]] Sum apply_and_merge(const BasicOperation<Word>& gate,
-                                  std::span<const Term<Word>> input_terms, const RotationTrig& trig,
-                                  const PropagationOptions& options, PropagationStats& stats,
-                                  std::pmr::memory_resource* memory, bool inverse = false,
-                                  std::size_t threads = 1) {
+[[nodiscard]] Sum
+apply_and_merge(const BasicOperation<Word>& gate, std::span<const Term<Word>> input_terms,
+                const RotationTrig& trig, const PropagationOptions& options,
+                PropagationStats& stats, std::pmr::memory_resource* memory, bool inverse,
+                std::size_t threads, std::optional<PropagationPosition> position) {
     const auto candidate_count = expanded_count<Word>(gate, input_terms, trig);
-    check_term_limit(candidate_count, options);
+    check_term_limit(
+        candidate_count, options,
+        TermLimitContext{input_terms.size(), stats.peak_terms, stats.generated_terms, position});
     update_counter(stats.generated_terms, candidate_count, "generated terms");
 
     auto merged = make_sum<Sum>(memory);
@@ -542,20 +580,26 @@ template <typename Sum, typename Word>
     PropagationStats stats;
     stats.peak_terms = current.size();
     std::pmr::vector<Term<Word>> staging{memory};
-    for (auto gate = circuit.gates.rbegin(); gate != circuit.gates.rend(); ++gate) {
-        if (is_noop(*gate)) {
+    // reverse_index counts every serialized gate from the end, including skipped no-ops.
+    for (std::size_t reverse_index = 0; reverse_index < circuit.gates.size(); ++reverse_index) {
+        const auto gate_index = circuit.gates.size() - 1 - reverse_index;
+        const auto& gate = circuit.gates[gate_index];
+        if (is_noop(gate)) {
             continue;
         }
-        const auto trig = prepare_trig(*gate);
+        const auto trig = prepare_trig(gate);
+        const auto position = PropagationPosition{gate_index, reverse_index, circuit.gates.size()};
         if constexpr (std::is_same_v<Sum, SortedPauliSum<Word>>) {
             const auto input = current.canonical_terms();
-            const auto count = expanded_count(*gate, input, trig);
-            check_term_limit(count, options);
+            const auto count = expanded_count(gate, input, trig);
+            check_term_limit(
+                count, options,
+                TermLimitContext{input.size(), stats.peak_terms, stats.generated_terms, position});
             update_counter(stats.generated_terms, count, "generated terms");
             staging.clear();
             staging.reserve(count);
             generate_candidates(
-                *gate, input, trig, [&](const auto& term) { staging.push_back(term); }, memory,
+                gate, input, trig, [&](const auto& term) { staging.push_back(term); }, memory,
                 false, threads);
             current.replace_contributions(staging);
             update_counter(stats.merged_terms, count - current.size(), "merged terms");
@@ -567,8 +611,8 @@ template <typename Sum, typename Word>
                 const auto snapshot = current.snapshot_terms();
                 staging.assign(snapshot.begin(), snapshot.end());
             }
-            auto merged = apply_and_merge<ActiveSum, Word>(*gate, staging, trig, options, stats,
-                                                           memory, false, threads);
+            auto merged = apply_and_merge<ActiveSum, Word>(gate, staging, trig, options, stats,
+                                                           memory, false, threads, position);
             if constexpr (requires { current.exchange_contents(merged); }) {
                 current.exchange_contents(merged);
             } else {

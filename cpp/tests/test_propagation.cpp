@@ -9,6 +9,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <initializer_list>
 #include <limits>
 #include <memory_resource>
 #include <numbers>
@@ -16,6 +17,7 @@
 #include <random>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <vector>
@@ -56,6 +58,25 @@ Circuit fixture_circuit() {
 
 Observable fixture_observable() {
     return {term("ZI", 1.0), term("IX", 0.5), term("ZZ", 0.25), term("XI", 0.4)};
+}
+
+template <typename Work> std::string resource_message(Work&& work) {
+    try {
+        work();
+    } catch (const ResourceLimitError& error) {
+        return error.what();
+    }
+    FAIL("Expected ResourceLimitError");
+    return {};
+}
+
+void require_resource_fields(std::string_view message, std::string_view prefix,
+                             std::initializer_list<std::string_view> fields) {
+    REQUIRE((message.starts_with(prefix)));
+    for (const auto field : fields) {
+        CAPTURE(field);
+        REQUIRE((message.find(field) != std::string_view::npos));
+    }
 }
 
 void require_term(const PropagationResult& result, std::string_view word, Scalar value) {
@@ -662,6 +683,79 @@ TEST_CASE("Resource caps distinguish contributions from canonical terms", "[T12]
     REQUIRE_THROWS_AS(
         propagation_detail::checked_byte_size(std::numeric_limits<std::size_t>::max(), 2),
         ResourceLimitError);
+}
+
+TEST_CASE("Resource errors retain propagation positions and statistics", "[T12][T78]") {
+    const Circuit empty{1, BasisState::zero(1), {}};
+    PropagationOptions options;
+    options.max_terms = 1;
+    const Observable multiple{term("X", 1.0), term("Z", 1.0)};
+    const auto initial =
+        resource_message([&] { static_cast<void>(propagate(empty, multiple, options)); });
+    require_resource_fields(initial, "Propagation exceeded max_terms before expansion: ",
+                            {
+                                "candidates=2",
+                                "limit=1",
+                                "stage=initial",
+                                "current_terms=2",
+                                "peak_terms=2",
+                                "generated_terms=0",
+                            });
+    REQUIRE((initial.find("gate_index=") == std::string::npos));
+
+    const Circuit circuit{
+        1,
+        BasisState::zero(1),
+        {
+            PauliRotationOperation{Word::from_string("Y"), 0.4},
+            PauliRotationOperation{Word::from_string("X"), 0.3},
+        },
+    };
+    const Observable observable_z{term("Z", 1.0)};
+    options.max_terms = 2;
+    for (const auto storage : {0, 1}) {
+        const auto message = resource_message([&] {
+            if (storage == 0) {
+                static_cast<void>(propagate<HashPauliSum<Word>>(circuit, observable_z, options));
+            } else {
+                static_cast<void>(propagate<SortedPauliSum<Word>>(circuit, observable_z, options));
+            }
+        });
+        CAPTURE(storage);
+        require_resource_fields(message, "Propagation exceeded max_terms before expansion: ",
+                                {
+                                    "candidates=3",
+                                    "limit=2",
+                                    "gate_index=0",
+                                    "reverse_index=1",
+                                    "gates=2",
+                                    "current_terms=2",
+                                    "peak_terms=2",
+                                    "generated_terms=2",
+                                });
+    }
+}
+
+TEST_CASE("Resource errors retain contribution and workspace accounting", "[T12][T78]") {
+    const Circuit empty{1, BasisState::zero(1), {}};
+    PropagationOptions options;
+    options.max_input_contributions = 1;
+    const Observable duplicate{term("Z", 1.0), term("Z", 1.0)};
+    const auto observable_error =
+        resource_message([&] { static_cast<void>(propagate(empty, duplicate, options)); });
+    require_resource_fields(observable_error, "Observable exceeded max_input_contributions: ",
+                            {"contributions=2", "limit=1"});
+
+    WorkspaceResource workspace{24};
+    std::pmr::vector<std::byte> live{&workspace};
+    live.resize(16);
+    std::pmr::vector<std::byte> denied{&workspace};
+    const auto workspace_error = resource_message([&] { denied.resize(9); });
+    require_resource_fields(workspace_error, "Execution exceeded max_workspace_bytes: ",
+                            {"requested=9", "live=16", "limit=24"});
+    REQUIRE((workspace.peak_bytes() == 16));
+    denied.resize(8);
+    REQUIRE((workspace.peak_bytes() == 24));
 }
 
 TEST_CASE("Serialized no-ops skip truncation but zero rotations apply it", "[T11]") {

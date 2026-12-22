@@ -692,3 +692,25 @@ cpp/tests/test_gradient.cpp 核验指数对齐后的相消与溢出。
 - 本机 scripts/check.sh 通过，基础环境 1150 通过、33 个可选依赖跳过，
   完整环境结果见上。追加两条核心测试后单独复查 clang-tidy 与核心测试。
   scripts/check-core.sh 普通、ASan/UBSan 和 TSan 三种配置各通过 87 个测试。
+
+## 2026-12-22 SQF32 P1a 第一阶段（Track A）资源错误契约
+
+按 [P1a 修复计划](docs/adr/2026-12-22_sqf32-p1a-failure-plan.md) 先交付库侧资源错误契约，[资源错误 ADR](docs/adr/2026-12-22_resource-error-contract.md) 记录决策、字段和备选。本阶段未修改 `q4multi`、签批包或任何证据，也未开始 Track B/C/E/F。被测对象为 `feature/20261214-m13-32q-profiling` 工作区；原有 M13/T74 未提交改动保留且不属本阶段。
+
+| 验收 ID | 实现与测试 |
+|---|---|
+| T78 | `cpp/bindings.cpp` 用 nanobind 注册 `ResourceLimitError`，基类 `RuntimeError`，Python 包导出同名类型。`cpp/include/pauliprop/storage/workspace.hpp`、`propagation/propagator.hpp`、`differentiation/gradient.hpp` 为 `max_terms`、`max_input_contributions`、`max_gradient_terms`、`max_workspace_bytes` 追加位置、阶段和资源字段；bindings 追加 `measurement_index`、`tape_index`、`peak_workspace_bytes`。`propagator.hpp` 的必填上下文参数移除默认值；`_run_tape_jobs` 直接向原生入口传递实际 tape 序号，删除 Python 文本替换。默认无上限/统计路径恢复无计数快路径，峰值报告 `unavailable`；上限、统计或 `track_workspace=True` 路径报告实测工作区峰值。 |
+| T12 / T31 | 既有资源用例外层仍捕获 `RuntimeError`；新增类型回归覆盖 Hash/Sorted、线程 1/2/4/8、同 Device 重试、tracker 失败无记录、原生批量 tape 索引及 shared 入口。阶段覆盖补充 `checkpoint_replay`、`rewind_forward`、`jvp`、`rewind_undo`、`unspecified`；另测逐测量作用域外的 `measurement_index=unavailable`、梯度/shared 输入贡献上限、shared/checkpoint 梯度预算、重复键拒绝与 `peak_workspace_bytes` 排除口径。`docs/SDS.md` §9 保留抽象类别 `ResourceLimitExceeded` 并映射到具体类型。 |
+
+环境：macOS 27.2.1 arm64，CPython 3.13.18，PennyLane 0.45.1，Torch 2.15.0，JAX/JAXlib 0.7.1。常规质量构建使用 Homebrew Clang 23.1.7；独立核心与 sanitizer 使用 Apple Clang 21.0.0。未运行 WSL2、远端 CI 或正式发布矩阵。
+
+| 检查 | 本轮结果 |
+|---|---|
+| `source scripts/dev-env.sh && ./scripts/check.sh`（`UV_CACHE_DIR=/tmp/pauliprop-uv-cache`） | 通过：91/91 CTest，1185 pytest 通过、33 个可选依赖跳过（同步后的开发环境无 Torch/JAX）、2 条既有 ComplexWarning，Ruff、clang-format、clang-tidy、fixture 检查、VQE 和 Release benchmark 冒烟通过 |
+| 恢复可选依赖后的 `.venv/bin/python -m pytest -q` | 1218 通过、0 跳过、2 条既有 ComplexWarning |
+| `ctest --preset core-test --output-on-failure` | 91/91 通过 |
+| `CXX=/usr/bin/clang++ ./scripts/check-core.sh core-test-sanitized` | 91/91 通过，无 ASan/UBSan 报告 |
+| `CXX=/usr/bin/clang++ ./scripts/check-core.sh core-test-tsan` | 91/91 通过，无 TSan 报告 |
+| 临时源码 wheel 与隔离 venv | 本地主机 wheel 构建成功；`python -I scripts/check-wheel.py` 通过；额外验证批量失败经原生收到 `tape_index=1`、`max_terms` 字段与未跟踪峰值哨兵。产物仅在临时目录，未发布。 |
+
+CR 复核整改：A1 改为原生传参；A2 用 Release wheel 做 ABBA 实测，始终计数使多线程前向/梯度/VJP 达基线的 2.32–2.45 倍，改回按需计数后各例中位数在基线 ±1.5% 内，并把工作区峰值的排除项写入 ADR/SDS；A3 移除默认上下文。B1–B6 分别以显式 `unavailable` 哨兵、去重追加助手、恢复 `track_workspace` 语义、补齐阶段与入口测试、稳定跨线程断言、保留抽象异常类别并增加映射说明处理。A/B 原始记录为开发机 `/tmp/pp-perf-always-on.jsonl`、`/tmp/pp-perf-gated.jsonl`；基准不在提交内。
