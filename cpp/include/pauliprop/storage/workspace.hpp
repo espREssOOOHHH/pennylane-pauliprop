@@ -7,6 +7,7 @@
 #include <memory_resource>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 namespace pauliprop {
 
@@ -31,7 +32,9 @@ class WorkspaceResource final : public std::pmr::memory_resource {
         auto before = live_.load(std::memory_order_relaxed);
         do {
             if (bytes > limit_ - before) {
-                throw ResourceLimitError("Execution exceeded max_workspace_bytes");
+                throw ResourceLimitError(
+                    "Execution exceeded max_workspace_bytes: requested=" + std::to_string(bytes) +
+                    " live=" + std::to_string(before) + " limit=" + std::to_string(limit_));
             }
         } while (!live_.compare_exchange_weak(before, before + bytes, std::memory_order_relaxed));
 

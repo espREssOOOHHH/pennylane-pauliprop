@@ -6,45 +6,13 @@
 #include <cmath>
 #include <cstddef>
 #include <memory_resource>
+#include <pauliprop/differentiation/scaled_dual.hpp>
 #include <pauliprop/propagation/propagator.hpp>
 #include <span>
 #include <stdexcept>
 #include <vector>
 
 namespace pauliprop::gradient_detail {
-
-// Keep the significand within [2^-450, 2^450] or zero. Combining two
-// such products cannot underflow or overflow before restoring the exponent.
-// Even 512 subnormal factors fit comfortably in a signed int exponent.
-struct ScaledProduct {
-    Scalar fraction = 1;
-    int exponent = 0;
-
-    void multiply(Scalar factor) {
-        const auto candidate = fraction * factor;
-        const auto magnitude = std::abs(candidate);
-        if ((magnitude >= 0x1p-450 && magnitude <= 0x1p450) || factor == 0 || fraction == 0) {
-            fraction = candidate;
-            return;
-        }
-        // Recompute from the original operands, even if the trial rounded to zero.
-        int power = 0;
-        const auto mantissa = std::frexp(factor, &power);
-        exponent += power;
-        fraction = std::frexp(fraction * mantissa, &power);
-        exponent += power;
-    }
-
-    [[nodiscard]] Scalar combine(const ScaledProduct& right) const {
-        const auto power = exponent + right.exponent;
-        const auto product = fraction * right.fraction;
-        const auto value = power == 0 ? product : std::ldexp(product, power);
-        if (!std::isfinite(value) || (value == 0 && fraction != 0 && right.fraction != 0)) {
-            throw std::overflow_error("Input derivative outside FP64 range");
-        }
-        return value;
-    }
-};
 
 struct InputFactor {
     std::size_t wire;

@@ -402,9 +402,11 @@ M4 的 Rewind 在最终算符 support 上初始化 dual，按逆门传播，再�
 ### 7.6 Exact Shared Batch VJP
 
 实验入口只接受全零权重或非零 cotangent 绝对值跨度不超过 2^40 的请求。
-超界须在传播前拒绝。中间溢出或乘积态 dual 非零因子乘至零须明确报错，
-即使解析结果有限。FP64 重排对严重相消不保证相对误差，不隐式回退。
-详见 M11.5 ADR 的范围约定。
+超界须在传播前拒绝。共享权重路径从局部乘积、跨样本求和到反向及 checkpoint
+重放均保留分离指数的 dual。乘上物理槽位导数后才将每项贡献舍入为 FP64，
+可表示的次正规数必须保留。不可表示的小贡献允许按 FP64 舍入到零，禁止 epsilon
+截断。溢出和非有限结果仍报错。严重相消不保证相对误差，不隐式回退。
+详见[共享梯度下溢决策](adr/2026-12-14_shared-vjp-underflow.md)。
 
 令 `w[b,m] = ∂L/∂f[b,m]`，共享参数梯度为：
 
@@ -443,7 +445,7 @@ R[N] = 1; R[i] = f_i R[i+1]
 
 按非 I 因子稀疏扫描，最坏时间 O(B N Σ K_m)，K_m 为每个测量的终端非零词数。
 
-权重梯度按 §7.6 在结构支撑上初始化，输入梯度只收缩终端 primal。沿用非零权重跨度限制。dx 使用分离指数的乘积，最终不可表示的非零贡献显式报错。
+权重梯度按 §7.6 在结构支撑上初始化，输入梯度只收缩终端 primal。沿用非零权重跨度限制。dx 以分离指数计算前后缀积，每词每线的最终贡献按 §7.6 舍入，溢出仍报错。
 
 ### M13 共享训练上下文的梯度不变量
 
@@ -559,7 +561,7 @@ PennyLane 0.45.1 的 `qml.execute` 配置钩子只收到批次首个 tape。
 每条原始 tape 调用 `setup_execution_config(config, tape)` 并明确 `trainable_params`。
 有限差分仅支持 `n=1`，允许更高精度的 `approx_order`；有损 opt-in 必须为布尔值。
 
-PauliRot、MultiRZ 和 IsingXX/YY/ZZ 各映射为一个原生传播步骤。U1/U2/U3 使用受限分解。Python 的 `max_input_contributions` 逐测量限制 PennyLane 已生成的 PauliSentence 条目数，不约束源表达式构造或总内存。Tracker 的 `executions` 和 `simulations` 均以 tape 计数；`native_propagations` 以测量计数，`native_gate_count` 为每次 tape 序列化的门数，`resources` 描述进入设备的逻辑 tape。
+PauliRot、MultiRZ 和 IsingXX/YY/ZZ 各映射为一个原生传播步骤。U1/U2/U3 使用受限分解。Python 的 `max_input_contributions` 逐测量限制 PennyLane 已生成的 PauliSentence 条目数，不约束源表达式构造或总内存；超限抛 `pennylane_pauliprop.ResourceLimitError`。普通 observable 由原生 `make_terms` 检查并带完整位置/峰值字段；方差原始 PauliSentence 的预检同样使用该类型并记录 `contributions`、`limit`、`measurement_index`、`tape_index`、`peak_workspace_bytes=unavailable`。该 Python 预检尚未进入原生传播或分配工作区；`measurement_index` 取该方差将展开的首个原生 observable 位置，`tape_index` 为批次内序号。Tracker 的 `executions` 和 `simulations` 均以 tape 计数；`native_propagations` 以测量计数，`native_gate_count` 为每次 tape 序列化的门数，`resources` 描述进入设备的逻辑 tape。
 
 T71 条件立项，通过资格、shape 和成本验证前保留 broadcast_expand。不得从参数值相等推断共享。
 
@@ -643,7 +645,7 @@ shared_vjp(shared_circuit, product_states, observables, cotangents, slots) -> [P
 反向模式。非连续张量保持逻辑顺序。默认无跨调用缓存，显式复用仅按 §8.8 条件启用。
 每次调用复制角度值，前后向共享该快照，避免外部 NumPy 别名改变反向求值点。
 保留原始角度和槽位的 Torch 版本检查。dual 乘积发现后续严格零或跨 limb 的 Y 时返回零，
-没有零因子时仍拒绝非零乘积下溢。即使非零 cotangent 等幅，特征尺度与跨测量相消也可能导致有效位丢失。
+无严格零因子的共享梯度按 §7.6–7.7 处理。即使非零 cotangent 等幅，特征尺度与跨测量相消也可能导致有效位丢失。
 
 ### 8.8 M13 显式复用草案（T74 后评审，未开放）
 
@@ -673,6 +675,20 @@ nanobind 在转换输入后释放 GIL，纯 C++ 计算期间以拥有输入或�
 `max_workspace_bytes` 的作用域为每个 native tape。并发测量和块级候选共享该 tape 的计量对象。多个 tape 各有独立预算。计量覆盖 native scratch 的实时申请字节，包含已分配容量和分配器收到的请求大小。输入电路表示独立于这项限制，包括已序列化的不可变输入以及 native `BasicCircuit` 的 gate IR 和 Clifford wire 向量。拥有型 API 输出、系统线程栈与运行库内部开销也独立于预算。解析后的 observable terms 作为工作区计入。Tracker 的 `peak_workspace_bytes` 记录每次 native tape 的实测工作区峰值，分开于进程 RSS。并行分配的实际重叠会改变峰值和临界预算下的通过结果。需要稳定的并发执行时保留预算余量，单次观测的并行峰值不能作为后续调用的通过保证。
 
 错误分类：`InvalidCircuit`, `UnsupportedOperation`, `UnsupportedMeasurement`, `UnsupportedGradient`, `ResourceLimitExceeded`, `NumericalError`。在 bindings 映射为明确 Python 异常；公开消息含 gate/tape index 或资源统计，但不包含无关用户数据。禁止 fast-math 默认开启；ASan/UBSan/TSan（支持时）覆盖相位、宽位移、排序归并、并发和生命周期。
+
+当前将抽象类别 `ResourceLimitExceeded` 落地为 `pauliprop::ResourceLimitError` / `pennylane_pauliprop.ResourceLimitError`；决策与字段见 [资源错误 ADR](adr/2026-12-22_resource-error-contract.md)。其余五类显式异常仍按本节目标在后续修订实现。
+
+| 来源 | Python 类型 | 基类 | 公开字段（保留原消息前缀） |
+|---|---|---|---|
+| C++ `pauliprop::ResourceLimitError`：`max_terms` | `pennylane_pauliprop.ResourceLimitError` | `RuntimeError` | `candidates`、`limit`、`current_terms`、`peak_terms`、`generated_terms`；初始检查含 `stage=initial`，门检查含 `gate_index`、`reverse_index`、`gates` |
+| 同上：`max_input_contributions` | 同上 | 同上 | `contributions`、`limit` |
+| 同上：`max_workspace_bytes` | 同上 | 同上 | `requested`、`live`、`limit` |
+| 同上：`max_gradient_terms` | 同上 | 同上 | `count`、`limit`、`cached`；门步骤另含 `step_index`、`gate_index`、`reverse_index`、`gates`、`stage` |
+| 原生调用包装 | 同上 | 同上 | `measurement_index`、`tape_index`、`peak_workspace_bytes` |
+
+`gate_index` 为原始序列化门的零基索引；`reverse_index` 为从最后一个门开始的零基反向遍历位置（含跳过的 no-op）；`gates` 为门总数。`cached` 为检查前已占用的梯度预算口径，等于 `limit - available`，可包含保存的 trace、checkpoint 或当前状态；`stage` 为 `initial`、`reverse_trace`、`checkpoint_replay`、`rewind_forward`、`rewind_undo`、`jvp`，缺省内部值输出 `unspecified`。每个诊断键只追加一次。`measurement_index` 为原生 observable 序号，概率和方差可展开为多个原生 observable；逐测量作用域外的资源错误显式使用 `measurement_index=unavailable`。`tape_index` 为 Python Device 批次中的序列化 tape 序号，由 Device 直接传入原生入口，直接调用原生入口时缺省为 0。
+
+`peak_workspace_bytes` 在设置 `max_workspace_bytes`、请求前向统计或微分传入 `track_workspace=True` 时报告失败时受跟踪工作区的实测峰值；shared 入口沿用原有计数并始终报告。默认无上限、无 tracker、无统计请求的快路径不承担原子计数，字段显式为 `peak_workspace_bytes=unavailable`。该字段是整数或字符串哨兵 `unavailable` 的联合类型，不是始终为整数；消费者转换为整数前必须识别哨兵。该数值只含经过本次 `WorkspaceResource` 的原生临时分配，排除默认分配器拥有的快照/临时对象（如 `HashPauliSum::snapshot_terms()` 的返回向量）、拥有型输出、线程栈、运行库开销和进程 RSS，不表示进程总内存。重复诊断字段保留首个值，后续注释不覆盖已记录失败。资源错误不返回部分结果，失败调用不写 tracker，worker 回收后翻译为上述 Python 类型。
 
 ### M11.5 工作区和统计
 

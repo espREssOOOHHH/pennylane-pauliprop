@@ -63,7 +63,7 @@ print(qml.grad(circuit)(angle))  # -0.389418342...
 - **精确与截断模式。** 默认精确传播。设置 `min_abs_coeff` 或 `max_weight` 可开启截断。通过 PennyLane 的 tracker 可查看每项测量的传播统计。
 - **一阶导数。** 无损模式的 `diff_method="device"` 和 `"best"` 提供原生 Jacobian、JVP、VJP，支持广播参数。无损模式也支持 PennyLane 的 parameter-shift 与有限差分。开启截断后，使用 `diff_method="device"` 并显式设置 `gradient_semantics="local_truncated"` 可求当前保留分支的导数。 `"approximate_rewind"` 提供估计 Jacobian 和 VJP。有损有限差分需设置 `allow_approximate_finite_diff=True`。
 
-非 JIT 的 JAX 可以对 Rewind 返回的估计 Jacobian 做框架内乘积，请保持 `device_vjp=False`。传播和梯度资源限制通过设备构造参数设置。
+非 JIT 的 JAX 可以对 Rewind 返回的估计 Jacobian 做框架内乘积，请保持 `device_vjp=False`。传播和梯度资源限制通过设备构造参数设置。超过资源上限会抛出 `pennylane_pauliprop.ResourceLimitError`（`RuntimeError` 子类），消息保留原前缀并追加门/tape 位置与资源统计；普通前向与微分入口在未设置工作区上限且未启用统计时报告 `peak_workspace_bytes=unavailable`，shared 入口保持原有工作区计数。
 
 设置 `storage="sorted"` 可选用有序向量前向后端，设置 `threads=4` 可并行执行 tape、测量或大型前向候选块。默认为 Hash 和单线程。用 `max_workspace_bytes` 限制每条 tape 的原生工作区。原生只读门和 wire 表示按输入存储计量。Tracker 的 `peak_workspace_bytes` 提供实测峰值。设置预算时应给并行分配重叠留出余量。
 
@@ -109,7 +109,7 @@ parameter-shift 和有限差分沿用前向传播。启用 checkpoint 必须使�
 
 ### 共享训练实验接口（v0.0.7）
 
-共享 VJP 拒绝非零权重绝对值之比超过 2^40 的请求。中间溢出或非零因子构造 dual 时乘至零会抛出 OverflowError。严重相消仍可能损失精度。
+共享 VJP 拒绝非零权重绝对值之比超过 2^40 的请求。开发版为共享反向权重单独保存指数。最终梯度贡献按 FP64 舍入，可得到次正规数或零。溢出仍抛出 OverflowError。严重相消仍可能损失精度。
 
 使用一条 Exact、Hash 后缀，按设备线序传入固定 RY 角度。若每线先施加 H，
 两次调用都传入 `hadamard=True`。前向返回 NumPy 期望矩阵，VJP 按训练槽位
@@ -220,7 +220,7 @@ print(qml.grad(circuit)(angle))  # -0.389418342...
 - **Exact and truncated modes.** Exact propagation is the default. Set `min_abs_coeff` or `max_weight` to enable truncation. PennyLane's tracker exposes per-measurement propagation statistics.
 - **First derivatives.** In lossless mode, `diff_method="device"` or `"best"` provides native Jacobians, JVPs, and VJPs, including broadcasted parameters. PennyLane parameter-shift and finite differences are also available. With truncation enabled, use `diff_method="device"` and `gradient_semantics="local_truncated"` to differentiate the selected branch, or `"approximate_rewind"` for estimated Jacobians and VJPs. Finite differences with truncation require `allow_approximate_finite_diff=True`.
 
-For non-JIT JAX with Rewind, keep `device_vjp=False` so PennyLane can multiply the estimated Jacobian. Set propagation and gradient limits on the device constructor.
+For non-JIT JAX with Rewind, keep `device_vjp=False` so PennyLane can multiply the estimated Jacobian. Set propagation and gradient limits on the device constructor. Exceeding a resource limit raises `pennylane_pauliprop.ResourceLimitError`, a `RuntimeError` subclass, with the original message prefix followed by gate/tape locations and resource counters. Ordinary forward and differentiation calls report `peak_workspace_bytes=unavailable` when neither a workspace cap nor statistics tracking is active; shared entry points always account for their workspace.
 
 Select the sorted forward backend with `storage="sorted"` and enable parallel execution with `threads=4`. Use `max_workspace_bytes` to limit native scratch per tape. The read-only native gate and wire representation counts as input storage. PennyLane Tracker reports its peak as `peak_workspace_bytes`. Leave headroom for parallel allocation overlap when setting the cap. The defaults are Hash and one thread.
 
@@ -269,7 +269,7 @@ can increase workspace use. Budget failures raise an exception.
 
 ### Experimental shared training (v0.0.7)
 
-Shared VJP rejects nonzero cotangent magnitude ratios above 2^40. Intermediate overflow or dual products rounding to zero from nonzero factors raise OverflowError. Ill-conditioned cancellation can still lose precision.
+Shared VJP rejects nonzero cotangent magnitude ratios above 2^40. The development build keeps a separate exponent for shared reverse weights. Individual gradient contributions round to FP64, including subnormals and zero. Overflow still raises OverflowError. Ill-conditioned cancellation can still lose precision.
 
 Use one Exact hash suffix and fixed RY inputs in device wire order. Set
 `hadamard=True` on both calls for H before each RY. Forward returns a NumPy

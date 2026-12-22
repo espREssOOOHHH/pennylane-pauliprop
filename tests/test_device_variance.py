@@ -2,6 +2,7 @@ import numpy as np
 import pennylane as qml
 import pytest
 from pennylane.devices import ExecutionConfig
+from pennylane_pauliprop import ResourceLimitError
 
 
 @pytest.mark.parametrize("noisy", [False, True])
@@ -95,7 +96,7 @@ def test_variance_bounds_actual_moments_and_checks_original_input(storage):
         assert device.execute(tape) == 0.0
     assert tracker.totals["native_propagations"] == 6
     offset = tape.copy(measurements=[qml.var(obs + qml.I(0))])
-    with pytest.raises(ValueError, match="max_input_contributions"):
+    with pytest.raises(ResourceLimitError, match="max_input_contributions"):
         device.execute(offset)
     active = tape.copy(operations=[qml.RY(0.4, 0)])
     with pytest.raises(RuntimeError, match="max_terms"):
