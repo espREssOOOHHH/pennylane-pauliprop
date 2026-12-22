@@ -249,7 +249,7 @@ tape = qml.tape.QuantumScript(
 | prefix 1（72 门） | Y 读出 peak_terms 20,122,884、generated 72,422,811、工作区 2.10 GB、RSS 3.12 GB、79.5 s；Z 读出 peak_terms 2,010,484、工作区 210.7 MB、6.2 s；X 读出 peak_terms 416,870、工作区 43–46 MB |
 | prefix 2（108 门） | 12M 与 30M 候选均失败（30M 时 RSS 4.81 GB、187 s） |
 | 复现签名 | `RuntimeError: Propagation exceeded max_terms before expansion`，约 109 s，RSS 约 1.92 GB |
-| 16 线缩减电路 | PauliProp vs default.qubit ≤ 2.75e-14；数据线语义 vs 冻结参考 0.152（待修） |
+| 16 线缩减电路 | PauliProp vs default.qubit ≤ 2.75e-14；修复前数据线语义 vs 冻结参考 0.152；修复后的回归见阶段 3 |
 
 ## 7. 边界与禁止项
 
@@ -260,9 +260,9 @@ tape = qml.tape.QuantumScript(
 
 ## 8. 未决问题
 
-1. prefix 2 的候选数与内存需求尚未测得（> 30M 候选，RSS 看门狗 9 GiB 内未完成）。
-2. 冻结参考的收缩式错误定位到 `write_kraus` 的指标映射，具体修正形式（改索引映射或改用 v2 参考）待定。
-3. 截断契约的误差门槛需在正确 oracle 建立后重新登记。
+1. prefix 2 的完整资源需求仍未测得：本机合成探索在 30M 上限的首个失败读出观测到 43,582,504 个候选，peak terms 29,388,324，未触及 6 GiB 工作区上限；未运行其余 23 个读出，不外推。
+2. 冻结参考已修复：`contract_with` 改为收缩数据输入 index `q`，并已通过保迹、core=0、生产 v2 raw/mean 与 VJP 差分回归。
+3. 截断相对正确 oracle 的探索误差已记录（`min_abs_coeff=1e-4` 时最大绝对差 `3.0743e-4`，不通过 exact 容差）；作为独立新契约的资格门槛仍待登记，本轮未晋升为 exact 或签批方案。
 4. 8 个 Z 读出重复传播是否合并为一次，属实现优化，需评估与 tracker 统计口径的关系。
 5. 新资格运行的 release ID、签名与授权流程待定。
 
@@ -275,10 +275,10 @@ tape = qml.tape.QuantumScript(
 
 | 阶段 | 范围 | 交付与出口 | 当前状态 |
 |---|---|---|---|
-| 1 | Track A：pauliprop 资源错误契约 | 显式 `ResourceLimitError`、四类资源字段与 bindings 位置/峰值、T12/T31/T78 回归、ADR/SDS/CONTEXT 同步 | `f5833ec` 已提交；复审的小修在工作区待审核；未 push、未发布 |
-| 2 | Track B：q4multi 隔离分类与零执行诊断 | 类型优先、文本兜底的分类器；worker 注入假设备与 orchestrator mock 回归；白名单与 `failure_code` 不变；诊断步骤保持零执行 | 已在 `.sqf32_v3_p1a_phase2_track_b` 隔离副本按复审意见收紧分类器并做截断前解析，28 项测试通过，待审核；未 commit |
-| 3 | Track F + Track E：q4multi 隔离数值正确性 | 修复 worker 的 Z 读出；修复冻结参考或改用生产 v2；验证 core=0、保迹、16 线 oracle、v2 一致性与 prefix 0 raw72 | 未开始 |
-| 4 | 跨仓小闭环与 Track D 证据审计 | 新异常类型进入隔离 `classify()`；运行白名单、worker/orchestrator 最小闭环；独立 SHA256 清单并复核原证据只读 | 未开始 |
-| 5 | Track C：可行性重设计 | 先取得新授权；在正确 oracle 下记录抬限额后的 prefix 1 全读出与 prefix 2 同预算结论；截断仅以独立契约评估 | 未开始，需新授权 |
+| 1 | Track A：pauliprop 资源错误契约 | 显式 `ResourceLimitError`、四类资源字段与 bindings 位置/峰值、T12/T31/T78 回归、ADR/SDS/CONTEXT 同步 | `f5833ec` + 复审整改 `617b409` 已提交；Device 四限额均类型化；未 push、未发布 |
+| 2 | Track B：q4multi 隔离分类与零执行诊断 | 类型优先、文本兜底的分类器；worker 注入假设备与 orchestrator mock 回归；白名单与 `failure_code` 不变；诊断步骤保持零执行 | 已在 `.sqf32_v3_p1a_phase2_track_b` 隔离副本提交 `060badd`；28 项回归通过；未触碰签批包 |
+| 3 | Track F + Track E：q4multi 隔离数值正确性 | 修复 worker 的 Z 读出；修复冻结参考或改用生产 v2；验证 core=0、保迹、16 线 oracle、v2 一致性与 prefix 0 raw72 | 已完成并测试：24 个读出精确为 `Z/X/Y[24..31]`；参考收缩修正；保迹、core=0、三 window/prefix0 16 线、生产 v2 raw/mean、VJP 差分、prefix0 PauliProp 均通过；详见隔离副本 `docs/PHASE3_TRACK_EF_NOTES.md` |
+| 4 | 跨仓小闭环与 Track D 证据审计 | 新异常类型进入隔离 `classify()`；运行白名单、worker/orchestrator 最小闭环；独立 SHA256 清单并复核原证据只读 | 已完成：用 `617b409` 新建 Python 3.12 wheel，真实 `max_terms` 与 Device `max_input_contributions` 错误经 `parse_failure_fields`/`classify()` 为 `resource_exhaustion`；签批包 86 文件哈希保持；详见 `PHASE4_CLOSED_LOOP_AUDIT.md` |
+| 5 | Track C：可行性重设计 | 在正确 oracle 下记录抬限额后的 prefix 1 全读出与 prefix 2 同预算结论；截断仅以独立契约评估 | 已完成本机合成探索，未创建新签批 actual：prefix1 30M/6GiB 24/24 完成且通过 exact 容差；prefix2 同预算 Y0 在 30M 候选处失败；截断 `min_abs_coeff=1e-4` 单独记录且不通过 exact；详见 `PHASE5_FEASIBILITY_REPORT.md` |
 
 Track D 的隔离目录、独立 SHA256、证据只读、禁真实数据/训练约束贯穿各阶段。阶段 1 只修改 pauliprop 工作区；阶段 2–3 的 q4multi 改动仅进入新建隔离副本，不触碰签批包。
