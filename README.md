@@ -20,20 +20,20 @@ flowchart LR
 
 ## 安装
 
-使用标准 CPython 3.12–3.14 从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.7/) 安装。
+使用标准 CPython 3.12–3.14 从 [正式 PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.8/) 安装。
 官方 wheel 支持 Linux 和 WSL2 x86_64（glibc 2.28+）及 macOS 15+ arm64。
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.7
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.8
 ```
 
-也可以从 [v0.0.7 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.7) 下载匹配的 wheel，
+也可以从 [v0.0.8 的 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.8) 下载匹配的 wheel，
 在同一虚拟环境中安装。以下以 macOS 15+、Apple Silicon 和 CPython 3.13 为例。
 
 ```sh
-python -m pip install ./pennylane_pauliprop-0.0.7-cp313-cp313-macosx_15_0_arm64.whl
+python -m pip install ./pennylane_pauliprop-0.0.8-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
 设备运行无需 Julia。[安装教程](docs/2026-12-09_installation.md)包含选包、校验、源码构建及首次运行步骤。
@@ -175,21 +175,21 @@ flowchart LR
 
 ## Installation
 
-Install from [PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.7/) using standard CPython 3.12–3.14.
+Install from [PyPI](https://pypi.org/project/pennylane-pauliprop/0.0.8/) using standard CPython 3.12–3.14.
 Official wheels support Linux and WSL2 x86_64 (glibc 2.28+) and macOS 15+ arm64.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.7
+python -m pip install --only-binary=:all: --index-url https://pypi.org/simple/ pennylane-pauliprop==0.0.8
 ```
 
-You can also download the matching wheel from the [v0.0.7 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.7)
+You can also download the matching wheel from the [v0.0.8 GitHub Release](https://github.com/espREssOOOHHH/pennylane-pauliprop/releases/tag/v0.0.8)
 and install it in the same virtual environment. For example, on macOS 15+
 with Apple Silicon and CPython 3.13:
 
 ```sh
-python -m pip install ./pennylane_pauliprop-0.0.7-cp313-cp313-macosx_15_0_arm64.whl
+python -m pip install ./pennylane_pauliprop-0.0.8-cp313-cp313-macosx_15_0_arm64.whl
 ```
 
 Julia is unnecessary at runtime. The [installation guide](docs/2026-12-09_installation.md#english)
