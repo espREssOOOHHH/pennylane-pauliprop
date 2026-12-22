@@ -26,6 +26,10 @@ jobs:
   release-quality:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/ci.yml
+    with:
+      # Avoid a second macOS arm64 allocation on release refs. The official
+      # arm64 wheel build and its installed-wheel regression remain required.
+      include_macos: 'false'
 
   source:
     name: Source distribution
@@ -82,9 +86,6 @@ jobs:
           - os: ubuntu-24.04-arm
             arch: manylinux-aarch64-feasibility
             only: cp313-manylinux_aarch64
-          - os: macos-15-intel
-            arch: macos-x86_64-feasibility
-            only: cp313-macosx_x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/setup-python@v7

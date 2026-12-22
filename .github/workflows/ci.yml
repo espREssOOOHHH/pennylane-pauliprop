@@ -5,6 +5,12 @@ on:
     branches-ignore: [main]
   pull_request:
   workflow_call:
+    inputs:
+      include_macos:
+        description: Run the macOS arm64 source-quality job
+        required: false
+        default: 'true'
+        type: string
 
 permissions:
   contents: read
@@ -15,11 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            arch: x86_64
-          - os: macos-15
-            arch: arm64
+        # Release callers omit only the duplicate macOS source-quality allocation.
+        include: ${{ fromJSON(inputs.include_macos == 'false' && '[{"os":"ubuntu-24.04","arch":"x86_64"}]' || '[{"os":"ubuntu-24.04","arch":"x86_64"},{"os":"macos-15","arch":"arm64"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
