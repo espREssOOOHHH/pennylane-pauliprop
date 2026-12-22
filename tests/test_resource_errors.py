@@ -285,6 +285,23 @@ def test_input_contribution_limit_reports_count_limit_and_measurement():
     )
 
 
+def test_device_input_contribution_limit_is_typed_with_native_context():
+    device = qml.device("pauliprop.cpu", wires=1, max_input_contributions=1)
+    tape = qml.tape.QuantumScript([], [qml.expval(qml.Z(0) + qml.X(0))])
+    with pytest.raises(ResourceLimitError) as caught:
+        device.execute(tape)
+    _assert_fields(
+        str(caught.value),
+        {
+            "contributions": 2,
+            "limit": 1,
+            "measurement_index": 0,
+            "tape_index": 0,
+            "peak_workspace_bytes": "unavailable",
+        },
+    )
+
+
 def test_input_contribution_limit_through_gradient_and_shared_entries():
     with pytest.raises(ResourceLimitError) as caught:
         _core.differentiate_native(

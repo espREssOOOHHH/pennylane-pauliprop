@@ -13,6 +13,7 @@ from pennylane.transforms.core import CompilePipeline
 
 from . import _core
 from ._channels import CorrelatedXXFlip, noise_probability
+from ._core import ResourceLimitError
 from ._variance import VariancePlan
 
 _CLIFFORD = {
@@ -546,10 +547,12 @@ class PauliPropagationDevice(Device):
 
     def _check_input_contributions(self, count):
         if self.max_input_contributions is not None and count > self.max_input_contributions:
-            raise ValueError("max_input_contributions exceeded by Pauli representation")
+            raise ResourceLimitError(
+                "Observable exceeded max_input_contributions: "
+                f"contributions={count} limit={self.max_input_contributions}"
+            )
 
     def _serialize_terms(self, sentence, wire_map):
-        self._check_input_contributions(len(sentence))
         terms = []
         for pauli_word, coefficient in sentence.items():
             letters = ["I"] * len(wire_map)

@@ -122,9 +122,11 @@ peak_workspace_bytes=2013166592
 权威包 `/Users/lhuna/repo/q4multi/.sqf32_v3_p1a_signed_runtime/` 保持原样：`admit()` 钉 worker `4dec8922…`，改动会触发 `artifact_hash_mismatch`；重签需新授权。修复只在新建隔离目录的副本中进行。
 
 ```python
-RESOURCE_TOKENS = ("exceeded max_terms", "max_terms", "exceeded max_gradient_terms",
-                   "max_gradient_terms", "max_workspace", "exceeded max_input_contributions",
-                   "resource limit", "out of memory", "outofmemory", "resourcelimit")
+RESOURCE_TOKENS = ("propagation exceeded max_terms",
+                   "differentiation exceeded max_gradient_terms",
+                   "execution exceeded max_workspace_bytes",
+                   "observable exceeded max_input_contributions",
+                   "out of memory", "outofmemory", "resourcelimit")
 
 def classify(e):
     if isinstance(e, MemoryError):
@@ -202,7 +204,7 @@ WSL2 对齐：Clang 18、`CMAKE_CXX_SCAN_FOR_MODULES=OFF` 独立 `pip --target` 
 
 ### 5.2 Track B（q4multi）
 
-1. 分类器纯函数回归（扩展现有 4 项至约 10 项）：真实 native 消息 `Propagation exceeded max_terms before expansion`、`Differentiation exceeded max_gradient_terms`、`Execution exceeded max_workspace_bytes`、`MemoryError`、`ResourceLimitError` 类型、非资源 `RuntimeError` 与未知类型仍为 `engineering`、类名在白名单内。
+1. 分类器纯函数回归（扩展现有 4 项至约 10 项）：真实 native 消息 `Propagation exceeded max_terms before expansion`、`Differentiation exceeded max_gradient_terms`、`Execution exceeded max_workspace_bytes`、`MemoryError`、`ResourceLimitError` 类型、非资源 `RuntimeError` 与未知类型仍为 `engineering`、设备参数校验错误 `max_terms`/`max_workspace_bytes`/`max_gradient_terms must be ...` 仍为 `engineering`、类名在白名单内。
 2. worker 级（注入假设备）：monkeypatch `qml.device` 使 execute 抛目标异常，断言 `p1a_failure_record.json.failure_class == "resource_exhaustion"`、`failure_code` 不变、worker 返回 2、事件 `class` 在白名单内；禁止真实构造与执行。
 3. orchestrator 级（mock guard/worker，沿用 `--event-only-mock` 风格）：正例 `resource_exhaustion` → `diagnostic_attempted=True`、`diagnostic_count=1`、终态 `STOPPED_SINGLE_DIAGNOSTIC_COMPLETE` / 退出码 10 且 consumer 白名单接受；负例 `engineering` → `diagnostic_count==0` + `skipped_not_diagnostic_eligible`。
 4. 运行方式：`python -m unittest discover`（该包无 pytest 配置）。
@@ -273,8 +275,8 @@ tape = qml.tape.QuantumScript(
 
 | 阶段 | 范围 | 交付与出口 | 当前状态 |
 |---|---|---|---|
-| 1 | Track A：pauliprop 资源错误契约 | 显式 `ResourceLimitError`、四类资源字段与 bindings 位置/峰值、T12/T31/T78 回归、ADR/SDS/CONTEXT 同步 | 本机工作区实现并测试，待审核；未发布 |
-| 2 | Track B：q4multi 隔离分类与零执行诊断 | 类型优先、文本兜底的分类器；worker 注入假设备与 orchestrator mock 回归；白名单与 `failure_code` 不变；诊断步骤保持零执行 | 未开始 |
+| 1 | Track A：pauliprop 资源错误契约 | 显式 `ResourceLimitError`、四类资源字段与 bindings 位置/峰值、T12/T31/T78 回归、ADR/SDS/CONTEXT 同步 | `f5833ec` 已提交；复审的小修在工作区待审核；未 push、未发布 |
+| 2 | Track B：q4multi 隔离分类与零执行诊断 | 类型优先、文本兜底的分类器；worker 注入假设备与 orchestrator mock 回归；白名单与 `failure_code` 不变；诊断步骤保持零执行 | 已在 `.sqf32_v3_p1a_phase2_track_b` 隔离副本按复审意见收紧分类器并做截断前解析，28 项测试通过，待审核；未 commit |
 | 3 | Track F + Track E：q4multi 隔离数值正确性 | 修复 worker 的 Z 读出；修复冻结参考或改用生产 v2；验证 core=0、保迹、16 线 oracle、v2 一致性与 prefix 0 raw72 | 未开始 |
 | 4 | 跨仓小闭环与 Track D 证据审计 | 新异常类型进入隔离 `classify()`；运行白名单、worker/orchestrator 最小闭环；独立 SHA256 清单并复核原证据只读 | 未开始 |
 | 5 | Track C：可行性重设计 | 先取得新授权；在正确 oracle 下记录抬限额后的 prefix 1 全读出与 prefix 2 同预算结论；截断仅以独立契约评估 | 未开始，需新授权 |

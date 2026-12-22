@@ -35,17 +35,42 @@ using NativeStats = std::tuple<pauliprop::Scalar, pauliprop::Scalar, std::size_t
                                std::size_t, std::size_t>;
 
 bool has_resource_field(std::string_view message, const char* key) {
-    std::string marker = " ";
-    marker += key;
-    marker += '=';
-    return message.find(marker) != std::string_view::npos;
+    const std::string_view expected{key};
+    // Diagnostic values are whitespace-free tokens. Compare the complete key before '='
+    // rather than a substring such as " key=", so a suffix cannot produce a false match.
+    // The field contract uses lowercase ASCII keys; uppercase characters are not tracked.
+    const auto is_key_character = [](char character) {
+        if (character >= 'a' && character <= 'z') {
+            return true;
+        }
+        if (character >= '0' && character <= '9') {
+            return true;
+        }
+        return character == '_';
+    };
+    for (auto equals = message.find('='); equals != std::string_view::npos;
+         equals = message.find('=', equals + 1)) {
+        auto start = equals;
+        while (start > 0) {
+            const auto character = message[start - 1];
+            if (!is_key_character(character)) {
+                break;
+            }
+            --start;
+        }
+        if (message.substr(start, equals - start) == expected) {
+            return true;
+        }
+    }
+    return false;
 }
 
 template <typename Value>
 std::string append_resource_field(std::string message, std::string_view key, const Value& value) {
     const std::string key_text{key};
     if (has_resource_field(message, key_text.c_str())) {
-        throw std::logic_error("Duplicate resource diagnostic field: " + std::string(key));
+        // Keep the first value: a diagnostic annotation must never replace the original failure.
+        return message;
     }
     message += ' ';
     message += key;

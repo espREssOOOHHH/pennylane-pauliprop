@@ -561,7 +561,7 @@ PennyLane 0.45.1 的 `qml.execute` 配置钩子只收到批次首个 tape。
 每条原始 tape 调用 `setup_execution_config(config, tape)` 并明确 `trainable_params`。
 有限差分仅支持 `n=1`，允许更高精度的 `approx_order`；有损 opt-in 必须为布尔值。
 
-PauliRot、MultiRZ 和 IsingXX/YY/ZZ 各映射为一个原生传播步骤。U1/U2/U3 使用受限分解。Python 的 `max_input_contributions` 逐测量限制 PennyLane 已生成的 PauliSentence 条目数，不约束源表达式构造或总内存。Tracker 的 `executions` 和 `simulations` 均以 tape 计数；`native_propagations` 以测量计数，`native_gate_count` 为每次 tape 序列化的门数，`resources` 描述进入设备的逻辑 tape。
+PauliRot、MultiRZ 和 IsingXX/YY/ZZ 各映射为一个原生传播步骤。U1/U2/U3 使用受限分解。Python 的 `max_input_contributions` 逐测量限制 PennyLane 已生成的 PauliSentence 条目数，不约束源表达式构造或总内存；超限抛 `pennylane_pauliprop.ResourceLimitError`。普通 observable 由原生 `make_terms` 检查并带完整位置/峰值字段；方差原始 PauliSentence 的预检同样使用该类型并记录 `contributions`、`limit`。Tracker 的 `executions` 和 `simulations` 均以 tape 计数；`native_propagations` 以测量计数，`native_gate_count` 为每次 tape 序列化的门数，`resources` 描述进入设备的逻辑 tape。
 
 T71 条件立项，通过资格、shape 和成本验证前保留 broadcast_expand。不得从参数值相等推断共享。
 
@@ -688,7 +688,7 @@ nanobind 在转换输入后释放 GIL，纯 C++ 计算期间以拥有输入或�
 
 `gate_index` 为原始序列化门的零基索引；`reverse_index` 为从最后一个门开始的零基反向遍历位置（含跳过的 no-op）；`gates` 为门总数。`cached` 为检查前已占用的梯度预算口径，等于 `limit - available`，可包含保存的 trace、checkpoint 或当前状态；`stage` 为 `initial`、`reverse_trace`、`checkpoint_replay`、`rewind_forward`、`rewind_undo`、`jvp`，缺省内部值输出 `unspecified`。每个诊断键只追加一次。`measurement_index` 为原生 observable 序号，概率和方差可展开为多个原生 observable；逐测量作用域外的资源错误显式使用 `measurement_index=unavailable`。`tape_index` 为 Python Device 批次中的序列化 tape 序号，由 Device 直接传入原生入口，直接调用原生入口时缺省为 0。
 
-`peak_workspace_bytes` 在设置 `max_workspace_bytes`、请求前向统计或微分传入 `track_workspace=True` 时报告失败时受跟踪工作区的实测峰值；shared 入口沿用原有计数并始终报告。默认无上限、无 tracker、无统计请求的快路径不承担原子计数，字段显式为 `peak_workspace_bytes=unavailable`。该数值只含经过本次 `WorkspaceResource` 的原生临时分配，排除默认分配器拥有的快照/临时对象（如 `HashPauliSum::snapshot_terms()` 的返回向量）、拥有型输出、线程栈、运行库开销和进程 RSS，不表示进程总内存。资源错误不返回部分结果，失败调用不写 tracker，worker 回收后翻译为上述 Python 类型。
+`peak_workspace_bytes` 在设置 `max_workspace_bytes`、请求前向统计或微分传入 `track_workspace=True` 时报告失败时受跟踪工作区的实测峰值；shared 入口沿用原有计数并始终报告。默认无上限、无 tracker、无统计请求的快路径不承担原子计数，字段显式为 `peak_workspace_bytes=unavailable`。该字段是整数或字符串哨兵 `unavailable` 的联合类型，不是始终为整数；消费者转换为整数前必须识别哨兵。该数值只含经过本次 `WorkspaceResource` 的原生临时分配，排除默认分配器拥有的快照/临时对象（如 `HashPauliSum::snapshot_terms()` 的返回向量）、拥有型输出、线程栈、运行库开销和进程 RSS，不表示进程总内存。重复诊断字段保留首个值，后续注释不覆盖已记录失败。资源错误不返回部分结果，失败调用不写 tracker，worker 回收后翻译为上述 Python 类型。
 
 ### M11.5 工作区和统计
 

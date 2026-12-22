@@ -3,6 +3,7 @@
 import numpy as np
 import pennylane as qml
 import pytest
+from pennylane_pauliprop import ResourceLimitError
 
 
 def test_qnode_exact_forward_matches_default_qubit():
@@ -440,7 +441,7 @@ def test_python_contribution_limit_counts_canonical_pauli_entries():
     combined = qml.tape.QuantumScript([], [qml.expval(0.4 * qml.Z(0) + 0.6 * qml.Z(0))])
     assert device.execute(combined) == pytest.approx(1.0)
     distinct = qml.tape.QuantumScript([], [qml.expval(qml.Z(0) + qml.X(0))])
-    with pytest.raises(ValueError, match="max_input_contributions"):
+    with pytest.raises(ResourceLimitError, match="max_input_contributions"):
         device.execute(distinct)
 
 

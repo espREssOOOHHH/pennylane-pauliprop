@@ -9,11 +9,11 @@ SDS §9 要求错误在 bindings 映射为明确 Python 异常，并让公开消
 ## 决策
 
 1. 保留 `pauliprop::ResourceLimitError : std::runtime_error`。在 nanobind 模块注册同名 Python 异常，基类为 `RuntimeError`，由 `pennylane_pauliprop` 导出。这样新代码可按类型分类，既有捕获 `RuntimeError` 的调用方保持兼容。
-2. 保留每条消息的原有前缀，冒号后追加小写 `key=value` 十进制字段。字段只由内部计数、位置、阶段名和字节数组成；不含 wire 标签、Pauli 串、系数或异常参数值。bindings 的追加助手拒绝重复键；每个键只由一个注释层写入。
+2. 保留每条消息的原有前缀，冒号后追加小写 `key=value` 十进制字段。字段只由内部计数、位置、阶段名和字节数组成；不含 wire 标签、Pauli 串、系数或异常参数值。bindings 的追加助手遇到重复键时保留首个值并忽略后续追加，诊断注释不会以新异常覆盖原错误；键按 `=` 前的完整 token 匹配，不做子串探测。键契约为小写 ASCII、数字和下划线。现有路径每个键只追加一层；保留首值分支仅作防御，不表示支持多注释层覆盖。
 3. `max_terms` 的字段为 `candidates`、`limit`、`current_terms`、`peak_terms`、`generated_terms`。初始 observable 检查使用 `stage=initial`；门检查使用 `gate_index`、`reverse_index`、`gates`。`gate_index` 是原始序列化门的零基索引，`reverse_index` 是从最后一个门开始的零基反向遍历位置（包含被跳过的 no-op），`gates` 是序列化门总数。`current_terms` 是检查时的当前词数；`peak_terms`、`generated_terms` 是检查前已累计的传播统计，失败候选批次不写入统计。
 4. `max_input_contributions` 使用 `contributions`、`limit`，按原始贡献数计量，保留重复和相消项。
 5. `max_workspace_bytes` 使用 `requested`、`live`、`limit`。`requested` 是触发失败的分配字节，`live` 是该次分配前已占用的字节。bindings 在外层统一追加 `peak_workspace_bytes`，取 worker 回收后、异常重抛前工作区的实测峰值。默认无上限、无 tracker 且不请求统计时保留 `get_default_resource()` 快路径；设置 `max_workspace_bytes`、请求前向统计、或在微分入口设置 `track_workspace=True` 时才使用 `WorkspaceResource` 计数并报告字节峰值。未计数时字段显式为 `peak_workspace_bytes=unavailable`，不以 `0` 冒充实测值。`track_workspace` 在无上限路径恢复实际作用。`shared_native` 沿用原有共享工作区计数，始终报告字节峰值。
-6. `peak_workspace_bytes` 只统计经过该次 `WorkspaceResource` 的原生临时分配；默认分配器拥有的快照/临时对象（例如 `HashPauliSum::snapshot_terms()` 返回的 `std::vector`）、拥有型输出、线程栈、运行库内部开销和进程 RSS 不在其中。它是受跟踪工作区的峰值，不是进程总内存。
+6. `peak_workspace_bytes` 只统计经过该次 `WorkspaceResource` 的原生临时分配；默认分配器拥有的快照/临时对象（例如 `HashPauliSum::snapshot_terms()` 返回的 `std::vector`）、拥有型输出、线程栈、运行库内部开销和进程 RSS 不在其中。它是受跟踪工作区的峰值，不是进程总内存。该字段的类型是整数或字符串哨兵 `unavailable` 的联合，不是始终为整数；消费者做 `int(...)` 前必须先处理哨兵。
 7. `max_gradient_terms` 使用 `count`、`limit`、`cached`，并在门步骤追加 `step_index`、`gate_index`、`reverse_index`、`gates` 与 `stage`。`cached = limit - available` 是检查前已占用的预算口径，可能包含保存的 trace、checkpoint、当前 primal/support 或重放时已保留的容量；`count` 是当前检查的结构/tangent 项数。阶段为 `initial`、`reverse_trace`、`checkpoint_replay`、`rewind_forward`、`rewind_undo` 或 `jvp`；内部缺省阶段显式输出 `stage=unspecified`。反向扫描的 `step_index` 等于对应 `reverse_index`；`rewind_undo` 使用原向前门位置。
 8. 原生一次调用只处理一条 tape，直接调用时可显式传 `tape_index`，缺省为 0。Python Device 的 `_run_tape_jobs` 将 `product_prefix` 槽与实际 tape 序号按位置传给原生入口，不在 Python 改写异常文本。`measurement_index` 是本次原生调用的零基 observable 序号；概率、方差等逻辑测量会展开成多个原生 observable，因此后者是原生测量位置，不回推到逻辑测量序号。发生在逐测量作用域之外的资源错误（如 shared `prepare_batch` 或并行窗口分配）使用显式哨兵 `measurement_index=unavailable`。
 
@@ -37,7 +37,7 @@ Execution exceeded max_workspace_bytes: requested=16 live=0 limit=0 measurement_
 
 异常仍由原生调用抛出，不返回部分结果。并行窗口按输入顺序报告首个失败测量；所有已启动 worker 在异常翻译前回收。失败调用不写 tracker；同一 Device 调整预算后可重试。带 tracker 的顺序批次只保留失败前已经完成的 tape 记录。`max_terms` 仍限制候选词数，不是内存上限；`max_workspace_bytes` 独立限制实时工作区。
 
-Python Device 在进入绑定前的现有 Pauli representation 预检仍按既有接口抛 `ValueError`；直接传给原生绑定或核心的 `max_input_contributions` 超限属于上表资源错误。
+Python Device 的普通 observable 序列化不再重复预检 `max_input_contributions`，由原生 `make_terms` 抛出带 `measurement_index`、`tape_index` 与峰值字段的 `ResourceLimitError`。方差路径需按含 identity 偏置的原始 PauliSentence 检查，保留 Python 预检但同样抛 `ResourceLimitError`，消息含 `contributions`、`limit`；两种路径均可由 Track B 类型优先分类器识别。
 
 ## 备选与取舍
 
